@@ -898,6 +898,10 @@ function renderPick() {
   el.pickModelName.textContent = String(p.name || '').replace(/\s*\(free\)\s*$/i, '');
   // 제공사 줄은 이름만 (가격은 아래 pick-reason 에 한 번만)
   el.pickModelProvider.textContent = p.provider || '';
+  // 국가 사용 가능 상태 1칩 — 오늘의 픽 카드 (제공사 → 공식 지원국 확인 3곳)
+  if (el.pickRegionChip) {
+    el.pickRegionChip.innerHTML = regionChipHtml(resolveRegion(providerRegionId(p.provider)).status);
+  }
   // 픽 이유 — 쉬운 단위 한 줄: 점수 · 글 1만 자 가격 · 책 권수
   if (m) {
     const bits = [];
@@ -2720,7 +2724,7 @@ function cacheEls() {
     'offlineBanner', 'brandName', 'statLine', 'langBtn', 'settingsBtn', 'main', 'footer', 'scrollFab',
     'compareBar', 'compareClear', 'compareOpen', 'tabbar', 'toast', 'savedTabDot',
     'pickCard', 'pickEyebrow', 'pickSignal', 'pickTitle', 'pickModelBtn', 'pickModelName', 'pickModelProvider',
-    'pickReason', 'pickOpenBtn', 'pickDetailBtn', 'pickPromptLabel', 'pickCopyBtn', 'pickPromptOpenBtn', 'pickPromptText', 'pickNote',
+    'pickReason', 'pickOpenBtn', 'pickDetailBtn', 'pickPromptLabel', 'pickCopyBtn', 'pickPromptOpenBtn', 'pickPromptText', 'pickNote', 'pickRegionChip',
     'tipsHeading', 'tipsSub', 'tipsList', 'issuesHeading', 'issuesSub', 'issueFilters', 'issueList', 'issueNote',
     'changesHeading', 'goFreeBtn', 'changesList',
     'top3', 'rankHeading', 'rankSub', 'rankChips', 'rankMetricNote', 'rankList', 'rankMore', 'rankNote',

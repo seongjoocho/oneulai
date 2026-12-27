@@ -20,7 +20,7 @@
 - **음성·더빙** (`feed.categories.voice`): Gateway speech 33개 중 자당 가격(`speech_input_character_cost`)이 있는 TTS 28개 · **`더빙 1분(약 300자) 약 ○원`** + **`1,000자 약 ○원`** · 무료 1등(S3 Pro $0). 성능 점수 없음(가격 순).
 - **개인비서 AI** (`app/data/assistants.json` → `feed.assistants`): 공개 API·랭킹이 없어 **정적 큐레이션**(ChatGPT · Claude · Google Gemini · 피클 · Perplexity · Meta AI · 카나나 · 루튼). `sourceUrl`·`verifiedAt` 필수, 점수·순위 필드 금지. **Elo 대신 「무료로 시작」 카드 + 기준 칩 5개**(어디서 · 메일·일정 처리 · 무료 범위 · 월 시작가 · 한국어) — `된다 / 제한 있음 / 유료 / 공식 확인 필요`로만 표기. 미국 USD 공식 가격 + ECB 환율 환산 참고치.
 - **국가 사용 가능 표시**: 카드·행에는 **상태 1칩만** — `🇰🇷 한국 가능` / `🌐 글로벌` / `공식 확인 필요`(회색 · 국기 없음). 상세 시트에만 **국기 그리드(20개 미리보기 + 전체 보기)** · `지원국 ○개국` · 출처 URL · `verifiedAt` · **「공식 지원국 목록 기준 · 접속 위치 기준 아님」**. 공식 확인 3곳: Anthropic(`/legal/supported-regions` 185개국) · OpenAI(help 7947663, 207개국) · Google Gemini(support 13575153, 242개국 · 글로벌). **출처·확인일 누락 또는 30일 경과 → 자동 `공식 확인 필요`** (앱 렌더 시점 + `regionStatus()` 양쪽 같은 규칙) · VPN 우회 안내 없음.
-- **수집기**: 위 4개 소스 모두 무료·무키 · 실패한 소스만 직전 feed 값 유지(카테고리별 안전 폴백) · 단위 테스트 37개 · E2E 259개 체크.
+- **수집기**: 위 4개 소스 모두 무료·무키 · 실패한 소스만 직전 feed 값 유지(카테고리별 안전 폴백) · 단위 테스트 37개 · E2E 262개 체크.
 - **캐시 버스팅**: `styles.css?v=030` · `app.js?v=030` · 딥링크 `?cat=image|video|voice|assistant|text`.
 
 ---
@@ -134,7 +134,7 @@ oneulai/
 │  ├─ manifest.json
 │  └─ vercel.json                 git.deploymentEnabled.feed = false
 ├─ tools/
-│  ├─ e2e.mjs                     Playwright E2E 259개 체크 + 스크린샷 (v0.3 4장 포함)
+│  ├─ e2e.mjs                     Playwright E2E 262개 체크 + 스크린샷 (v0.3 4장 포함)
 │  └─ make_icons.py               아이콘 생성기 (PIL)
 └─ README.md
 ```

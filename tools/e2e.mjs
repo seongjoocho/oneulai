@@ -195,6 +195,8 @@ async function main() {
     check('헤더 버튼 터치 44px', await pa.locator('#header .icon-btn').evaluateAll((els) => els.every((b) => { const r = b.getBoundingClientRect(); return r.width >= 44 && r.height >= 44; })));
 
     check('픽 제목 = 피드 문장', (await pa.textContent('#pickTitle')).trim() === feed.pick.changed.ko, await pa.textContent('#pickTitle'));
+    check('픽 카드 — 제공사 공식 지원국 상태 1칩 (한국 가능)', (await pa.textContent('#pickRegionChip')).trim().includes('한국 가능'), await pa.textContent('#pickRegionChip'));
+    check('픽 카드 — 국기 나열 없음 (상태 칩 1개)', (await pa.locator('#pickRegionChip .region-chip').count()) === 1);
     const pickBox = await pa.locator('#pickCard').boundingBox();
     check(`픽 카드가 첫 화면 안 (top ${Math.round(pickBox.y)} → bottom ${Math.round(pickBox.y + pickBox.height)} < 844)`, pickBox.y >= 0 && pickBox.y + pickBox.height <= 844);
     check(`픽 카드 높이 ≤ 380px (${Math.round(pickBox.height)}px)`, pickBox.height <= 380, String(pickBox.height));
@@ -536,6 +538,7 @@ async function main() {
     check('영상 탭 — 상단 1+2 (성능·가성비·이미지→영상 1등)', (await pv.locator('#top3 .top-label').allTextContents()).join('|') === '성능 1등|가성비 1등|이미지→영상 1등', (await pv.locator('#top3 .top-label').allTextContents()).join('|'));
     const vidRow = (await pv.locator('#rankList .rank-row').first().textContent()).replace(/\s+/g, ' ');
     check(`영상 1위 = ${vVid.models[0].name} · 영상 5초 약 ○원 · 기준 해상도 ${vVid.models[0].priceBasis}`, vidRow.includes(vVid.models[0].name) && /영상 5초 약 [\d,]+원/.test(vidRow) && vidRow.includes(`${vVid.models[0].priceBasis} 기준`), vidRow.slice(0, 160));
+    check('공식 지원국 미확인 모델 → «공식 확인 필요» 칩 (KlingAI)', (await pv.locator('#rankList .rank-row').first().locator('.region-chip').textContent()).trim() === '공식 확인 필요');
     const vidRow3 = (await pv.locator('#rankList .rank-row').nth(2).textContent()).replace(/\s+/g, ' ');
     check('해상도 미표기 모델은 정직하게 «해상도 미표기»', vVid.models[2].priceBasis ? vidRow3.includes(`${vVid.models[2].priceBasis} 기준`) : vidRow3.includes('해상도 미표기'), vidRow3.slice(0, 160));
     const vidChips = (await pv.locator('#rankChips .chip').allTextContents()).map((x) => x.trim());

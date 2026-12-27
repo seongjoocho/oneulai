@@ -282,7 +282,9 @@ button, a.btn-primary, .rank-row, .issue-item, .tip-card, .free-row, .change-car
   color: var(--accent);
   font-size: var(--t-md);
 }
-.pick-model-text { min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
+.pick-model-text { min-width: 0; flex: 1 1 auto; display: flex; flex-direction: column; line-height: 1.3; }
+.pick-region-chip { flex: 0 0 auto; display: inline-flex; align-items: center; margin-left: auto; }
+.pick-region-chip:empty { display: none; }
 .pick-model-name { font-size: var(--t-lg); font-weight: 600; letter-spacing: -0.01em; }
 .pick-model-provider { font-size: var(--t-sm); color: var(--sub); font-weight: 400; }
 .pick-reason {

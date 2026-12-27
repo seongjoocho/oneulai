@@ -133,6 +133,10 @@ LD_LIBRARY_PATH=<chromium libs> PLAYWRIGHT_PATH=<playwright/index.mjs> node tool
 
 ## 자동 수집 & Vercel
 
+- **워크플로 활성화(1분, 사람 1회)**: 워크플로 원본은 **`collector/collect.workflow.yml`** 에 있다.
+  Pickle GitHub 연결 토큰에 `workflows` 권한이 없어 `.github/workflows/collect.yml` 로 직접 푸시할 수 없었다.
+  → GitHub 저장소 → **Add file → Create new file** → 파일 이름 `.github/workflows/collect.yml` → `collector/collect.workflow.yml` 내용(맨 앞 주석 4줄 제외) 붙여넣기 → Commit changes.
+  (로컬 clone 이 있다면 `mkdir -p .github/workflows && cp collector/collect.workflow.yml .github/workflows/collect.yml && git add .github && git commit -m "ci: 수집 워크플로" && git push`)
 - 워크플로 `.github/workflows/collect.yml`: **6시간마다**(`17 */6 * * *`) + 수동 실행(`workflow_dispatch`).
   1) 단위 테스트 → 2) `feed` 브랜치에서 직전 `feed.json`·`prev_snapshot.json` 확보 → 3) 수집 → 4) **`feed` 브랜치에만** 커밋·푸시(`main` 커밋 없음).
 - `app/vercel.json` 의 `"git": {"deploymentEnabled": {"feed": false}}` → `feed` 브랜치 푸시는 Vercel 자동 배포를 건너뛴다(Hobby 일일 배포 한도 0).

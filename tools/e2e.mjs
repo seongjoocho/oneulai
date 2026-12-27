@@ -1,9 +1,11 @@
 #!/usr/bin/env node
-// 오늘의AI (OneulAI) E2E — Playwright (Chromium)
+// 오늘의AI (OneulAI) v0.2 E2E — Playwright (Chromium)
 //   PLAYWRIGHT_PATH=/path/to/node_modules/playwright/index.mjs node tools/e2e.mjs
-// 검증: 390px 라이트/다크 · 한↔영 토글 · 3탭(+저장함) 이동 · 픽 프롬프트 복사 · 꿀팁 복사
+// 검증: 390px 라이트/다크 · 4개 언어(ko/en/ja/zh) 전환(지구본 시트 + 설정 시트) · 자동 감지 · 딥링크 · localStorage
+//       픽 카드(≤380px · 중첩 0 · 가격 1회) · 1+2 상단 · 헤더 2버튼 · statLine 말줄임 수정
+//       터치 44px · 12px 미만 0 · 최대 굵기 700 · 보라 hex 0 · 대비 AA · 그림자 1종 이하
 //       모델 상세 시트 관성 플릭 닫힘 · 복귀/닫힘 중 재드래그(인터럽트) · 와이드 780px · 200% 큰 글자 독
-//       pageerror 0 · console error 0 · 스크린샷 3장 (downloads/)
+//       pageerror 0 · console error 0 · 스크린샷 4장 (downloads/)
 
 import http from 'node:http';
 import { readFile, mkdir } from 'node:fs/promises';
@@ -57,6 +59,7 @@ async function newPage(browser, base, opts = {}) {
     deviceScaleFactor: opts.dsf || 2,
     locale: opts.locale || 'ko-KR',
     colorScheme: opts.colorScheme || 'light',
+    reducedMotion: opts.reducedMotion || 'no-preference',
     permissions: ['clipboard-read', 'clipboard-write'],
   });
   const page = await ctx.newPage();
@@ -71,6 +74,14 @@ async function newPage(browser, base, opts = {}) {
     }, null, { timeout: 15000 });
   }
   return { ctx, page, errors };
+}
+
+async function switchLang(page, lang) {
+  await page.click('#langBtn');
+  await page.waitForSelector('#langSheet.is-open .sheet');
+  await page.click(`#langSheet [data-set-lang="${lang}"]`);
+  await page.waitForFunction(() => document.getElementById('langSheet').hidden === true, null, { timeout: 2500 });
+  await page.waitForTimeout(120);
 }
 
 async function dragSheet(page, sheetSel, { flick = false, dy = 120 } = {}) {
@@ -97,6 +108,68 @@ async function dragSheet(page, sheetSel, { flick = false, dy = 120 } = {}) {
   }
 }
 
+/** 현재 페이지의 토큰 대비 (--sub·--mute vs --bg·--card) */
+async function contrastCheck(page, label, pairs) {
+  const res = await page.evaluate((pairs2) => {
+    const hexToRgb = (h) => {
+      h = String(h || '').trim();
+      const m = /^#([0-9a-f]{6})$/i.exec(h);
+      if (!m) return null;
+      const n = parseInt(m[1], 16);
+      return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+    };
+    const lum = ([r, g, b]) => {
+      const f = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+      return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+    };
+    const ratio = (a, b) => { const la = lum(a), lb = lum(b); const hi = Math.max(la, lb), lo = Math.min(la, lb); return (hi + 0.05) / (lo + 0.05); };
+    const cs = getComputedStyle(document.documentElement);
+    const tok = (name) => hexToRgb(cs.getPropertyValue(name));
+    return pairs2.map(([fg, bg]) => ({ fg, bg, r: +ratio(tok(fg), tok(bg)).toFixed(2) }));
+  }, pairs);
+  for (const p of res) {
+    check(`대비 ${label} ${p.fg} on ${p.bg} ≥ 4.5 (${p.r})`, p.r >= 4.5, String(p.r));
+  }
+}
+
+/** 화면 전체 QA 스캔: 12px 미만 텍스트 0 · 최대 굵기 700 · 그림자 1종 이하(독·시트 제외) */
+async function scanTypography(page, label) {
+  const r = await page.evaluate(() => {
+    const visible = (e) => {
+      if (!(e instanceof Element)) return false;
+      const r2 = e.getBoundingClientRect();
+      if (r2.width < 1 || r2.height < 1) return false;
+      const cs = getComputedStyle(e);
+      if (cs.visibility === 'hidden' || cs.display === 'none' || parseFloat(cs.opacity) === 0) return false;
+      return true;
+    };
+    const hasText = (e) => Array.from(e.childNodes).some((n) => n.nodeType === 3 && n.textContent.trim().length > 0);
+    let minFs = 999, minEl = '';
+    let maxFw = 0, maxEl = '';
+    const shadows = new Map();
+    for (const e of Array.from(document.querySelectorAll('body *'))) {
+      if (e.id === 'fsProbe') continue;
+      if (e.closest('svg')) continue;
+      if (!visible(e)) continue;
+      const cs = getComputedStyle(e);
+      if (hasText(e)) {
+        const fs = parseFloat(cs.fontSize);
+        if (fs < minFs) { minFs = fs; minEl = `${e.tagName}.${e.className}`.slice(0, 50) + ' "' + e.textContent.trim().slice(0, 16) + '"'; }
+        const fw = parseInt(cs.fontWeight, 10) || 400;
+        if (fw > maxFw) { maxFw = fw; maxEl = `${e.tagName}.${e.className}`.slice(0, 50) + ' "' + e.textContent.trim().slice(0, 16) + '"'; }
+      }
+      const sh = cs.boxShadow;
+      if (sh && sh !== 'none' && !e.closest('#tabbar') && !e.closest('.sheet') && !e.closest('#toast') && !e.closest('.compare-bar')) {
+        shadows.set(sh, (shadows.get(sh) || []).concat(`${e.tagName}.${e.className}`).slice(0, 3));
+      }
+    }
+    return { minFs, minEl, maxFw, maxEl, shadows: Array.from(shadows.entries()) };
+  });
+  check(`${label} — 12px 미만 텍스트 0 (min ${r.minFs}px ${r.minEl})`, r.minFs >= 12, r.minEl);
+  check(`${label} — 최대 굵기 700 (max ${r.maxFw} ${r.maxEl})`, r.maxFw <= 700, r.maxEl);
+  check(`${label} — 그림자 1종 이하(독·시트 제외) (${r.shadows.length}종)`, r.shadows.length <= 1, JSON.stringify(r.shadows).slice(0, 160));
+}
+
 async function main() {
   const server = await startServer();
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -116,16 +189,43 @@ async function main() {
     check('제목 = 오늘의AI', (await pa.title()).startsWith('오늘의AI'));
     const stat = await pa.textContent('#statLine');
     check(`기준시각·모델수 표시 (${stat})`, /\d{2}\.\d{2} \d{2}:\d{2} · 모델 \d+개/.test(stat) && stat.includes(`${feed.meta.counts.models}개`));
-    const statClip = await pa.evaluate(() => { const s = document.getElementById('statLine'); const p = s.parentElement; return { sp: s.getBoundingClientRect().width, pw: p.getBoundingClientRect().width, sw: p.scrollWidth, cw: p.clientWidth }; });
-    check(`헤더 상태줄 잘림 없음 (${Math.round(statClip.sp)} ≤ ${Math.round(statClip.pw)})`, statClip.sp <= statClip.pw + 1 && statClip.sw <= statClip.cw + 1);
-    check('한/영 토글 — 한 활성', await pa.locator('[data-lang-opt="ko"]').evaluate((b) => b.classList.contains('is-on') && b.getAttribute('aria-pressed') === 'true'));
+    const statClip = await pa.evaluate(() => { const s = document.getElementById('statLine'); const p = s.parentElement; return { sp: s.getBoundingClientRect().width, pw: p.getBoundingClientRect().width, sw: s.scrollWidth, cw: s.clientWidth }; });
+    check(`헤더 상태줄 잘림 없음 (${Math.round(statClip.sp)} ≤ ${Math.round(statClip.pw)})`, statClip.sw <= statClip.cw + 1);
+    check('헤더 버튼 2개 (지구본 + 톱니), 새로고침·한|EN 토글 제거', (await pa.locator('#header .icon-btn').count()) === 2 && (await pa.locator('#langBtn').count()) === 1 && (await pa.locator('#settingsBtn').count()) === 1 && (await pa.locator('#refreshBtn').count()) === 0 && (await pa.locator('.lang-toggle').count()) === 0);
+    check('헤더 버튼 터치 44px', await pa.locator('#header .icon-btn').evaluateAll((els) => els.every((b) => { const r = b.getBoundingClientRect(); return r.width >= 44 && r.height >= 44; })));
+
     check('픽 제목 = 피드 문장', (await pa.textContent('#pickTitle')).trim() === feed.pick.changed.ko, await pa.textContent('#pickTitle'));
     const pickBox = await pa.locator('#pickCard').boundingBox();
     check(`픽 카드가 첫 화면 안 (top ${Math.round(pickBox.y)} → bottom ${Math.round(pickBox.y + pickBox.height)} < 844)`, pickBox.y >= 0 && pickBox.y + pickBox.height <= 844);
+    check(`픽 카드 높이 ≤ 380px (${Math.round(pickBox.height)}px)`, pickBox.height <= 380, String(pickBox.height));
+    const pickStyle = await pa.evaluate(() => {
+      const cs = (sel) => getComputedStyle(document.querySelector(sel));
+      const pick = cs('#pickCard'); const model = cs('.pick-model'); const prompt = cs('.pick-prompt');
+      const promptBtn = cs('#pickPromptOpenBtn'); const promptSpan = cs('#pickPromptText');
+      return {
+        pickShadow: pick.boxShadow, pickRadius: pick.borderRadius,
+        modelBg: model.backgroundColor, modelBorder: model.borderTopWidth,
+        promptBg: prompt.backgroundColor, promptTop: prompt.borderTopWidth, promptSide: prompt.borderLeftWidth,
+        clip: promptSpan.webkitLineClamp,
+        btnH: cs('#pickOpenBtn').height, btnBg: cs('#pickOpenBtn').backgroundColor,
+      };
+    });
+    check(`픽 카드 1겹: 그림자 ${pickStyle.pickShadow} · r${parseFloat(pickStyle.pickRadius)}`, pickStyle.pickShadow === 'none' && Math.round(parseFloat(pickStyle.pickRadius)) === 24);
+    check('픽 내부 박스 0개 (.pick-model·.pick-prompt 배경/테두리 없음, 헤어라인 1px만)', pickStyle.modelBg === 'rgba(0, 0, 0, 0)' && pickStyle.modelBorder === '0px' && pickStyle.promptBg === 'rgba(0, 0, 0, 0)' && pickStyle.promptTop === '1px' && pickStyle.promptSide === '0px');
+    check(`픽 프롬프트 2줄 클램프 (${pickStyle.clip})`, String(pickStyle.clip) === '2');
+    check(`주 버튼 전폭 h52 r14 단색 #007AFF (${pickStyle.btnH} ${pickStyle.btnBg})`, pickStyle.btnH === '52px' && pickStyle.btnBg === 'rgb(0, 122, 255)');
     check('픽 "바로 쓰기" 링크 = 공식 URL', (await pa.getAttribute('#pickOpenBtn', 'href')) === feed.pick.url);
     check('픽 프롬프트 표시', (await pa.textContent('#pickPromptText')).trim() === feed.pick.prompt.ko);
     const pickText = await pa.textContent('#pickCard');
-    check('픽 카드에 원시 $/1M 없이 쉬운 단위 (글 1만 자·권)', pickText.includes('글 1만 자') && pickText.includes('권') && !/per 1M|\$\d+\s*\/\s*1M/.test(pickText), pickText.slice(0, 120));
+    check('픽 카드에 원시 $/1M 없이 쉬운 단위 (1만 자·권)', pickText.includes('1만 자') && pickText.includes('권') && !/per 1M|\$\d+\s*\/\s*1M/.test(pickText), pickText.slice(0, 120));
+    check(`가격 문구 픽 카드 내 1회 (${(pickText.match(/1만 자/g) || []).length}회) · 제공사 줄에 가격 없음`, (pickText.match(/1만 자/g) || []).length === 1 && !/원/.test(await pa.textContent('#pickModelProvider')));
+    const dockBox = await pa.locator('#tabbar').boundingBox();
+    const tipBox = await pa.locator('.tip-card').first().boundingBox();
+    check(`첫 화면에 AI 꿀팁 첫 카드 하단까지 독 위로 보임 (tip bottom ${Math.round(tipBox.y + tipBox.height)} < 독 top ${Math.round(dockBox.y)})`, tipBox.y + tipBox.height <= dockBox.y);
+    const scrim = await pa.evaluate(() => { const s = document.querySelector('.dock-scrim'); if (!s) return null; const cs = getComputedStyle(s); return { h: cs.height, pos: cs.position, pe: cs.pointerEvents }; });
+    check('독 위 페이드 스크림 (fixed · 104px · pointer-events none)', !!scrim && scrim.h === '104px' && scrim.pos === 'fixed' && scrim.pe === 'none', JSON.stringify(scrim));
+    const dockStyle = await pa.evaluate(() => { const t = getComputedStyle(document.querySelector('#tabbar')); const on = getComputedStyle(document.querySelector('.tab.is-on')); return { h: document.querySelector('#tabbar').getBoundingClientRect().height, bgOn: on.backgroundColor, colorOn: on.color, shadow: t.boxShadow, plausible: t.width }; });
+    check(`독 높이 ~64 (${Math.round(dockStyle.h)}) · 활성 탭 배경 알약 없음 · 색만 변경`, dockStyle.h <= 68 && dockStyle.bgOn === 'rgba(0, 0, 0, 0)' && dockStyle.colorOn === 'rgb(0, 122, 255)');
 
     // 픽 프롬프트 복사 → 클립보드 + 토스트
     await pa.click('#pickCopyBtn');
@@ -140,6 +240,8 @@ async function main() {
     // AI 꿀팁 6장 · 복사
     check('AI 꿀팁 카드 6장', (await pa.locator('.tip-card').count()) === 6, String(await pa.locator('.tip-card').count()));
     check('오늘의 꿀팁 카드 1장 표시', (await pa.locator('.tip-card.is-today').count()) === 1);
+    const tipInset = await pa.evaluate(() => { const c = document.querySelector('.tip-card'); const p = document.querySelector('.tip-preview'); const cs = getComputedStyle(p); return { bg: cs.backgroundColor, radius: cs.borderRadius, border: cs.borderTopWidth, cardBorder: getComputedStyle(c).borderTopWidth, cardShadow: getComputedStyle(c).boxShadow }; });
+    check('꿀팁 카드 1겹: preview 박스 배경·라운드 제거 · 카드 그림자 0', tipInset.bg === 'rgba(0, 0, 0, 0)' && tipInset.radius === '0px' && tipInset.border === '0px' && tipInset.cardShadow === 'none');
     const tipId = await pa.locator('.tip-card.is-today').getAttribute('data-tip-id');
     const tip = feed.tips.find((t) => t.id === tipId);
     await pa.click(`.tip-card[data-tip-id="${tipId}"] .tip-preview`);
@@ -157,6 +259,9 @@ async function main() {
     // AI 이슈 14건 + 필터 + 북마크
     const issueCount = await pa.locator('#issueList .issue-item').count();
     check(`AI 이슈 ${feed.issues.length}건 표시 (${issueCount})`, issueCount === feed.issues.length);
+    check('이슈 북마크 터치 44px', await pa.locator('#issueList .issue-save').first().evaluate((b) => { const r = b.getBoundingClientRect(); return r.width >= 44 && r.height >= 44; }));
+    const srcBadge = await pa.locator('#issueList .src-badge').first().evaluate((b) => getComputedStyle(b).color);
+    check('출처 배지 무채색(sub) 통일', srcBadge === 'rgb(110, 110, 115)', srcBadge);
     await pa.click('[data-issue-filter="news"]');
     const newsCnt = await pa.locator('#issueList .issue-item').count();
     check(`이슈 필터 뉴스 = ${feed.meta.counts.issueKinds.news}건`, newsCnt === feed.meta.counts.issueKinds.news, String(newsCnt));
@@ -171,24 +276,45 @@ async function main() {
     check('무료·가격 변동 카드 ≥ 1', (await pa.locator('#changesList .change-card').count()) >= 1);
     check('가로 넘침 없음 (390)', await pa.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
 
+    // 정적 QA: 보라 hex 0 · font-weight 800 0 · 12px 미만 0 · 그림자 1종 이하 · 대비
+    const cssText = await pa.evaluate(() => fetch('./css/styles.css').then((r) => r.text()));
+    check('보라/바이올렛 hex 0 (styles.css)', !/#5E5CE6|#8C8CFF|#7B7BFF|#4B49D6|#ECEEFF/i.test(cssText));
+    check('--accent-glow·--pick-a 등 그라데이션 토큰 0', !/--accent-glow|--pick-a|--pick-b|--pick-glow|--glass-highlight/.test(cssText));
+    check('font-weight 800/900 0 (styles.css)', !/font-weight:\s*(800|900)/.test(cssText));
+    const iconCssText = await pa.evaluate(() => fetch('./icons/favicon.svg').then((r) => r.text()));
+    check('favicon.svg Apple Blue 단색 (#007AFF) · 보라 0', iconCssText.includes('#007AFF') && !/#5E5CE6|#7C7CFF|#4B49D6/i.test(iconCssText));
+    const icon512 = await pa.evaluate(async () => { const r = await fetch('./icons/icon-512.png'); const b = new Uint8Array(await r.arrayBuffer()); return b.length; });
+    check(`icon-512 응답 (${icon512} bytes)`, icon512 > 1000);
+    await scanTypography(pa, 'light');
+    await contrastCheck(pa, 'light', [['--sub', '--card'], ['--sub', '--bg'], ['--sub', '--card-2'], ['--mute', '--card'], ['--accent-text', '--card'], ['--accent-text', '--bg'], ['--text', '--card']]);
+
     await pa.waitForTimeout(2200);   // 저장 토스트가 사라진 뒤
     await pa.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
     await pa.waitForTimeout(300);
-    await pa.screenshot({ path: path.join(DOWNLOADS, 'oneulai_v01_today_kr_390.png') });
-    console.log('  📸 downloads/oneulai_v01_today_kr_390.png');
+    await pa.screenshot({ path: path.join(DOWNLOADS, 'oneulai_v02_today_kr_390.png') });
+    console.log('  📸 downloads/oneulai_v02_today_kr_390.png');
     allErrors.push(['A', A.errors]);
 
     /* ───────────── B. 390px 라이트 · 한글 (순위 + 시트 물리) ───────────── */
     console.log('\n[B] 390px 라이트 · 한글 — 순위 탭 · 모델 상세 시트 물리');
     await pa.click('#tab-rankings');
     await pa.waitForSelector('#panel-rankings:not([hidden])');
-    check('순위 탭 — 상단 3칸', (await pa.locator('#top3 .top-box').count()) === 3);
+    check('순위 탭 — 상단 1+2 비대칭 3칸', (await pa.locator('#top3 .top-box').count()) === 3);
     const topLabels = await pa.locator('#top3 .top-label').allTextContents();
     check(`3칸 라벨 = 성능·가성비·무료 1등 (${topLabels.join(' / ')})`, topLabels.join('|') === '성능 1등|가성비 1등|무료 1등');
+    const topGeo = await pa.evaluate(() => Array.from(document.querySelectorAll('#top3 .top-box')).map((b) => { const r = b.getBoundingClientRect(); return { box: b.dataset.box, w: Math.round(r.width), h: Math.round(r.height), y: Math.round(r.y) }; }));
+    const gOverall = topGeo.find((g) => g.box === 'overall'); const gValue = topGeo.find((g) => g.box === 'value'); const gFree = topGeo.find((g) => g.box === 'free');
+    check(`1등 전폭 (${gOverall.w}px vs 반반 ${gValue.w}/${gFree.w}px) · 같은 줄 2열`, gOverall.w > gValue.w * 1.8 && Math.abs(gValue.w - gFree.w) <= 2 && Math.abs(gValue.y - gFree.y) <= 2 && gValue.y >= gOverall.y + gOverall.h);
+    check(`높이 ~76/${'~68'} (${gOverall.h}px / ${gValue.h}px / ${gFree.h}px)`, gOverall.h >= 68 && gOverall.h <= 90 && gValue.h >= 60 && gValue.h <= 82);
+    const topText = await pa.locator('#top3 .top-box').first().textContent();
+    check('성능 1등 지표 한 줄 (점수 · 1만 자 가격)', /65점 · 1만 자 약 \d+(\.\d+)?원/.test(topText.replace(/\s+/g, ' ')), topText.replace(/\s+/g, ' '));
+    check('top-name 1줄 ellipsis', await pa.locator('#top3 .top-name').evaluateAll((els) => els.every((e) => { const cs = getComputedStyle(e); return cs.whiteSpace === 'nowrap' && cs.textOverflow === 'ellipsis' && cs.overflow === 'hidden' && e.getBoundingClientRect().height <= 28; })));
     const chipLabels = await pa.locator('#rankChips .chip').allTextContents();
     check(`순위 칩 = 전체·글쓰기·코딩·가성비·공짜 (${chipLabels.join(' / ')})`, chipLabels.join('|') === '전체|글쓰기|코딩|가성비|공짜');
+    check('순위 칩 터치 44px', await pa.locator('#rankChips .chip').evaluateAll((els) => els.every((b) => b.getBoundingClientRect().height >= 44)));
     check('전체 1위 = Claude Opus 5.6', (await pa.locator('#rankList .rank-row').first().locator('.rank-name').textContent()).trim() === 'Claude Opus 5.6');
     check('처음 30개 표시 + 더 보기', (await pa.locator('#rankList .rank-row').count()) === 30 && !(await pa.locator('#rankMore').evaluate((b) => b.hidden)));
+    check('비교 담기 ⊕ 터치 44px', await pa.locator('#rankList .rank-cmp').first().evaluate((b) => { const r = b.getBoundingClientRect(); return r.width >= 44 && r.height >= 44; }));
     // pointerdown 즉시 눌림(.is-pressing)
     const chipBox = await pa.locator('[data-rank-chip="coding"]').boundingBox();
     await pa.mouse.move(chipBox.x + chipBox.width / 2, chipBox.y + chipBox.height / 2);
@@ -218,12 +344,13 @@ async function main() {
     const rowText = await pa.locator('#rankList .rank-row').first().textContent();
     check('기본 화면에 $/1M·Elo 원시 수치 없음', !/\$\/1M|Elo \d/.test(rowText), rowText.slice(0, 80));
     check('기본 화면에 쉬운 가격·책 분량/점수 표시', /글 1만 자 약 |점|위/.test(rowText));
+    check('NEW 배지 = 배경 없는 텍스트 (accent-text)', await pa.locator('#rankList .new-pill').first().evaluate((b) => { const cs = getComputedStyle(b); return cs.backgroundColor === 'rgba(0, 0, 0, 0)' && cs.color === 'rgb(0, 102, 204)'; }));
 
     // 스크린샷 (순위 탭 · 한글 · 390)
     await pa.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
     await pa.waitForTimeout(300);
-    await pa.screenshot({ path: path.join(DOWNLOADS, 'oneulai_v01_rankings_kr_390.png') });
-    console.log('  📸 downloads/oneulai_v01_rankings_kr_390.png');
+    await pa.screenshot({ path: path.join(DOWNLOADS, 'oneulai_v02_rankings_kr_390.png') });
+    console.log('  📸 downloads/oneulai_v02_rankings_kr_390.png');
 
     // 모델 상세 시트 열기
     await pa.locator('#rankList .rank-row').first().locator('.rank-open').click();
@@ -325,47 +452,115 @@ async function main() {
     await pa.keyboard.press('Escape');
     await pa.waitForFunction(() => document.getElementById('modelSheet').hidden === true, null, { timeout: 2500 });
 
-    /* ───────────── D. 한↔영 토글 + 다크 ───────────── */
-    console.log('\n[D] 한↔영 토글 · 다크 테마 (390)');
+    /* ───────────── D. 4개 언어 전환 (ko→en→ja→zh→en) + 다크 ───────────── */
+    console.log('\n[D] 4개 언어 전환(지구본 시트) · 다크 테마 (390)');
     await pa.click('#tab-today');
-    await pa.click('[data-lang-opt="en"]');
+    await pa.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+
+    // 언어 시트 열기
+    await pa.click('#langBtn');
+    await pa.waitForSelector('#langSheet.is-open .sheet');
+    check('지구본 → 언어 시트 열림 · 4개 언어 행', (await pa.locator('#langSheet .lang-row').count()) === 4);
+    const langNames = await pa.locator('#langSheet .lang-row-name').allTextContents();
+    check(`언어 행 = 한국어·English·日本語·中文 (${langNames.join(' / ')})`, langNames.join('|') === '한국어|English|日本語|中文');
+    check('언어 행 터치 ≥ 44px', await pa.locator('#langSheet .lang-row').evaluateAll((els) => els.every((b) => b.getBoundingClientRect().height >= 44)));
+    await pa.click('#langSheet [data-set-lang="en"]');
+    await pa.waitForFunction(() => document.getElementById('langSheet').hidden === true, null, { timeout: 2500 });
     await pa.waitForFunction(() => document.getElementById('brandName').textContent.trim() === 'OneulAI', null, { timeout: 3000 });
-    check('영문 브랜드 = OneulAI', (await pa.textContent('#brandName')).trim() === 'OneulAI');
-    check('영문 title = OneulAI', (await pa.title()).startsWith('OneulAI'));
-    check('html lang=en', await pa.evaluate(() => document.documentElement.lang === 'en'));
-    check('영문 픽 제목', (await pa.textContent('#pickTitle')).trim() === feed.pick.changed.en);
-    check('영문 픽 프롬프트', (await pa.textContent('#pickPromptText')).trim() === feed.pick.prompt.en);
+    check('EN — 브랜드 = OneulAI', (await pa.textContent('#brandName')).trim() === 'OneulAI');
+    check('EN — title = OneulAI', (await pa.title()).startsWith('OneulAI'));
+    check('EN — html lang=en', await pa.evaluate(() => document.documentElement.lang === 'en' && document.documentElement.dataset.lang === 'en'));
+    check('EN — 픽 제목 = 피드 문장', (await pa.textContent('#pickTitle')).trim() === feed.pick.changed.en);
+    check('EN — 픽 프롬프트 = 피드 문장', (await pa.textContent('#pickPromptText')).trim() === feed.pick.prompt.en);
+    const statEn = await pa.textContent('#statLine');
+    const statEnClip = await pa.evaluate(() => { const s = document.getElementById('statLine'); return { sw: s.scrollWidth, cw: s.clientWidth, sp: s.getBoundingClientRect().width, pw: s.parentElement.getBoundingClientRect().width }; });
+    check(`EN — "496 models" 전체 표시 (${statEn}) · 잘림 없음`, statEn.includes(`${feed.meta.counts.models} models`) && statEnClip.sw <= statEnClip.cw + 1 && statEnClip.sp <= statEnClip.pw + 1, JSON.stringify(statEnClip));
     const tabsEn = [await pa.textContent('#tabLabel-today'), await pa.textContent('#tabLabel-rankings'), await pa.textContent('#tabLabel-free'), await pa.textContent('#tabLabel-saved')];
-    check(`영문 탭 라벨 (${tabsEn.join(' / ')})`, tabsEn.join('|') === 'Today|Rankings|Free & Prices|Saved');
+    check(`EN — 탭 라벨 (${tabsEn.join(' / ')})`, tabsEn.join('|') === 'Today|Rankings|Prices|Saved');
+    check('EN — 픽 이유 = 점수 · USD/10k chars · 책', /65 pts · ~\$0\.\d+ \/ 10k chars · ~10 novels/.test(await pa.textContent('#pickReason')), await pa.textContent('#pickReason'));
     await pa.click('#tab-rankings');
     const chipsEn = await pa.locator('#rankChips .chip').allTextContents();
-    check(`영문 칩 = All·Writing·Coding·Best Value·Free (${chipsEn.join(' / ')})`, chipsEn.join('|') === 'All|Writing|Coding|Best Value|Free');
-    check('영문 가격 표기 ~$ / 10k chars', /\/ 10k chars|~?\$\d/.test(await pa.locator('#rankList .rank-row').first().locator('.rank-sub').textContent()), await pa.locator('#rankList .rank-row').first().locator('.rank-sub').textContent());
-
-    // 다크 테마 (설정 시트에서)
+    check(`EN — 칩 = All·Writing·Coding·Best Value·Free (${chipsEn.join(' / ')})`, chipsEn.join('|') === 'All|Writing|Coding|Best Value|Free');
+    check('EN — 가격 표기 ~$ / 10k chars', /\/ 10k chars|~?\$\d/.test(await pa.locator('#rankList .rank-row').first().locator('.rank-sub').textContent()), await pa.locator('#rankList .rank-row').first().locator('.rank-sub').textContent());
+    const topEn = (await pa.locator('#top3 .top-box').first().textContent()).replace(/\s+/g, ' ');
+    check('EN — 상단 1등 지표 (pts · USD/10k chars)', /65 pts · ~\$\d/.test(topEn), topEn);
+    const freeEn = await pa.evaluate(() => fetch('./data/feed.json').then((r) => r.json()).then(() => null));
     await pa.click('#tab-today');
+
+    // JA
+    await switchLang(pa, 'ja');
+    await pa.waitForFunction(() => document.documentElement.lang === 'ja', null, { timeout: 3000 });
+    check('JA — 브랜드 = OneulAI · html lang=ja', (await pa.textContent('#brandName')).trim() === 'OneulAI' && await pa.evaluate(() => document.documentElement.dataset.lang === 'ja'));
+    check('JA — 픽 제목 (ja 문장)', (await pa.textContent('#pickTitle')).trim().includes('今週登場したClaude Opus 5.6'), await pa.textContent('#pickTitle'));
+    check('JA — 픽 프롬프트 = 日本語 프롬프트', (await pa.textContent('#pickPromptText')).includes('メールの下書き') && !/[\uac00-\ud7af]/.test(await pa.textContent('#pickPromptText')));
+    check('JA — 픽 프롬프트 라벨 日本語', (await pa.textContent('#pickPromptLabel')).includes('すぐ使えるプロンプト'));
+    const tabsJa = [await pa.textContent('#tabLabel-today'), await pa.textContent('#tabLabel-rankings'), await pa.textContent('#tabLabel-free'), await pa.textContent('#tabLabel-saved')];
+    check(`JA — 탭 라벨 (${tabsJa.join(' / ')})`, tabsJa.join('|') === '今日|ランキング|無料・価格|保存済み');
+    const statJa = await pa.textContent('#statLine');
+    check(`JA — 상태줄 (${statJa})`, statJa.includes(`モデル ${feed.meta.counts.models}件`));
+    const pickJa = await pa.locator('#pickCard').boundingBox();
+    check(`JA — 픽 카드 높이 ≤ 380px (${Math.round(pickJa.height)}px)`, pickJa.height <= 380, String(pickJa.height));
+    await pa.waitForTimeout(300);
+    await pa.screenshot({ path: path.join(DOWNLOADS, 'oneulai_v02_today_ja_390.png') });
+    console.log('  📸 downloads/oneulai_v02_today_ja_390.png');
+    const tipJaTitle = await pa.locator('.tip-card .tip-title').first().textContent();
+    check(`JA — AI 꿀팁 제목 日本語 (${tipJaTitle})`, /[\u3040-\u30ff]/.test(tipJaTitle) && !/[\uac00-\ud7af]/.test(tipJaTitle));
+    await pa.click('#tab-rankings');
+    check('JA — 가격 표기 1万字 · USD (추측 환율 없음)', /\/ 1万字/.test(await pa.locator('#rankList .rank-row').first().locator('.rank-sub').textContent()) && !/원/.test(await pa.locator('#rankList .rank-row').first().textContent()), await pa.locator('#rankList .rank-row').first().locator('.rank-sub').textContent());
+    await pa.click('#tab-today');
+
+    // ZH
+    await switchLang(pa, 'zh');
+    await pa.waitForFunction(() => document.documentElement.lang === 'zh-CN', null, { timeout: 3000 });
+    check('ZH — html lang=zh-CN · data-lang=zh', await pa.evaluate(() => document.documentElement.lang === 'zh-CN' && document.documentElement.dataset.lang === 'zh'));
+    check('ZH — 픽 제목 (중문 문장)', (await pa.textContent('#pickTitle')).trim().includes('本周新发布的Claude Opus 5.6'), await pa.textContent('#pickTitle'));
+    check('ZH — 픽 프롬프트 = 中文 프롬프트', (await pa.textContent('#pickPromptText')).includes('邮件草稿') && !/[\uac00-\ud7af\u3040-\u30ff]/.test(await pa.textContent('#pickPromptText')));
+    const tabsZh = [await pa.textContent('#tabLabel-today'), await pa.textContent('#tabLabel-rankings'), await pa.textContent('#tabLabel-free'), await pa.textContent('#tabLabel-saved')];
+    check(`ZH — 탭 라벨 (${tabsZh.join(' / ')})`, tabsZh.join('|') === '今日|排名|免费·价格|收藏');
+    const statZh = await pa.textContent('#statLine');
+    check(`ZH — 상태줄 (${statZh})`, statZh.includes(`模型 ${feed.meta.counts.models} 个`));
+    check('ZH — 픽 이유 约 $ · 1万字', /约 \$|~?\$/.test(await pa.textContent('#pickReason')) && (await pa.textContent('#pickReason')).includes('1万字'), await pa.textContent('#pickReason'));
+    await pa.click('#tab-rankings');
+    check('ZH — 가격 표기 1万字 · 约 $', /约 \$[\d.]+ \/ 1万字/.test(await pa.locator('#rankList .rank-row').first().locator('.rank-sub').textContent()), await pa.locator('#rankList .rank-row').first().locator('.rank-sub').textContent());
+    await pa.click('#tab-today');
+
+    // EN + 설정 시트(4개 언어 · 새로고침 행) + 다크
+    await switchLang(pa, 'en');
+    await pa.waitForFunction(() => document.documentElement.lang === 'en', null, { timeout: 3000 });
     await pa.click('#settingsBtn');
     await pa.waitForSelector('#settingsSheet.is-open .sheet');
-    check('설정 시트 열림', (await pa.textContent('#settingsSheetTitle')).trim() === 'Settings');
+    check('설정 시트 열림 (Settings)', (await pa.textContent('#settingsSheetTitle')).trim() === 'Settings');
+    check('설정 시트 — 언어 4개 버튼 (한국어·English·日本語·中文)', (await pa.locator('#settingsSheet [data-set-lang]').count()) === 4 && (await pa.locator('#settingsSheet .seg-4 button').allTextContents()).join('|') === '한국어|English|日本語|中文');
+    check('설정 시트 — 새로고침 행 (헤더에서 이동) · 터치 ≥ 44px', await pa.locator('#setRefresh').evaluate((b) => { const r = b.getBoundingClientRect(); return r.width >= 200 && r.height >= 44; }));
+    await pa.click('#setRefresh');
+    await pa.waitForSelector('#toast.is-on', { timeout: 3000 });
+    check('새로고침 행 → 토스트 "Updated with the latest"', (await pa.textContent('#toast')).includes('Updated with the latest'), await pa.textContent('#toast'));
+    await pa.waitForTimeout(300);
     await pa.click('[data-set-theme="dark"]');
     await pa.keyboard.press('Escape');
     await pa.waitForFunction(() => document.getElementById('settingsSheet').hidden === true, null, { timeout: 2500 });
     check('다크 테마 적용', await pa.evaluate(() => document.documentElement.dataset.theme === 'dark' && document.documentElement.style.colorScheme === 'dark'));
     const bgDark = await pa.evaluate(() => getComputedStyle(document.body).backgroundColor);
-    check(`다크 배경색 (#0B0E16 = rgb(11, 14, 22)) → ${bgDark}`, bgDark === 'rgb(11, 14, 22)');
+    check(`다크 배경색 (#000000 = rgb(0, 0, 0)) → ${bgDark}`, bgDark === 'rgb(0, 0, 0)');
+    const cardDark = await pa.evaluate(() => getComputedStyle(document.querySelector('#pickCard')).backgroundColor);
+    check(`다크 카드색 (#1C1C1E = rgb(28, 28, 30)) → ${cardDark}`, cardDark === 'rgb(28, 28, 30)');
+    await contrastCheck(pa, 'dark', [['--sub', '--card'], ['--sub', '--bg'], ['--sub', '--card-2'], ['--mute', '--card'], ['--accent-text', '--card'], ['--text', '--card']]);
+    await scanTypography(pa, 'dark');
     await pa.evaluate(() => { window.scrollTo({ top: 0, behavior: 'instant' }); document.activeElement && document.activeElement.blur(); });
     await pa.waitForTimeout(320);
-    await pa.screenshot({ path: path.join(DOWNLOADS, 'oneulai_v01_today_en_dark_390.png') });
-    console.log('  📸 downloads/oneulai_v01_today_en_dark_390.png');
-    // 한↔영 되돌리기
-    await pa.click('[data-lang-opt="ko"]');
-    await pa.waitForFunction(() => document.getElementById('brandName').textContent.trim() === '오늘의AI', null, { timeout: 3000 });
-    check('한글로 되돌리기', (await pa.textContent('#pickTitle')).trim() === feed.pick.changed.ko);
+    await pa.screenshot({ path: path.join(DOWNLOADS, 'oneulai_v02_today_en_dark_390.png') });
+    console.log('  📸 downloads/oneulai_v02_today_en_dark_390.png');
+
+    // 설정 시트에서 한국어로 되돌리기 + 라이트 복귀
     await pa.click('#settingsBtn');
     await pa.waitForSelector('#settingsSheet.is-open .sheet');
+    await pa.click('#settingsSheet [data-set-lang="ko"]');
+    await pa.waitForFunction(() => document.getElementById('brandName').textContent.trim() === '오늘의AI', null, { timeout: 3000 });
+    check('설정 시트 언어 버튼 → 한국어 전환', (await pa.textContent('#pickTitle')).trim() === feed.pick.changed.ko);
     await pa.click('[data-set-theme="light"]');
     await pa.keyboard.press('Escape');
     await pa.waitForFunction(() => document.getElementById('settingsSheet').hidden === true, null, { timeout: 2500 });
+    check('라이트 복귀', await pa.evaluate(() => document.documentElement.dataset.theme === 'light'));
 
     allErrors.push(['A~D', A.errors]);
     await A.ctx.close();
@@ -380,12 +575,14 @@ async function main() {
     const appW = await pe.locator('#app').evaluate((n) => n.getBoundingClientRect().width);
     check(`와이드 — 앱 폭 780 (${Math.round(appW)})`, Math.abs(appW - 780) <= 1);
     check('와이드 — 가로 넘침 없음', await pe.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+    const topWide = await pe.locator('#top3 .top-box[data-box="overall"]').boundingBox();
+    check(`와이드 — 상단 1등은 전폭 유지 (${Math.round(topWide.width)}px)`, topWide.width >= 700);
     await pe.click('#tab-today');
     const tipCols = await pe.locator('#tipsList').evaluate((n) => getComputedStyle(n).gridTemplateColumns.split(' ').length);
     check(`와이드 — 꿀팁 그리드 3열 (${tipCols}열)`, tipCols === 3);
     const issueCols = await pe.locator('#issueList').evaluate((n) => getComputedStyle(n).gridTemplateColumns.split(' ').length);
     check(`와이드 — 이슈 2열 (${issueCols}열)`, issueCols === 2);
-    await pe.screenshot({ path: path.join(EXTRA_DIR, 'wide_780_today.png') });
+    await pe.screenshot({ path: path.join(EXTRA_DIR, 'wide_780_today_v02.png') });
     allErrors.push(['E', E.errors]);
     await E.ctx.close();
 
@@ -407,7 +604,7 @@ async function main() {
     check('font-x2 — 가로 넘침 없음', await pf.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
     await pf.locator('#tab-rankings').click();
     check('font-x2 — 아이콘 독으로 탭 이동 동작', await pf.locator('#panel-rankings').evaluate((p) => p.hidden === false));
-    await pf.screenshot({ path: path.join(EXTRA_DIR, 'font_200pct_dock.png') });
+    await pf.screenshot({ path: path.join(EXTRA_DIR, 'font_200pct_dock_v02.png') });
     // 글씨 크기 설정 '크게'
     await pf.locator('#tab-today').click();
     await pf.locator('#settingsBtn').click();
@@ -417,12 +614,47 @@ async function main() {
     await pf.waitForFunction(() => document.getElementById('settingsSheet').hidden === true, null, { timeout: 2500 });
     check('글씨 크기 "크게" → html[data-fs=large]', await pf.evaluate(() => document.documentElement.dataset.fs === 'large' && parseFloat(getComputedStyle(document.documentElement).fontSize) > 16));
     check('글씨 크게 — 가로 넘침 없음', await pf.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
-
-    // 리듀스드 모션
-    const FR = await newPage(browser, base, { viewport: { width: 390, height: 844 }, dsf: 1, query: '/?lang=ko&theme=light' });
-    await FR.ctx.close();
     allErrors.push(['F', F.errors]);
     await F.ctx.close();
+
+    /* ───────────── H. 언어 자동 감지 · 딥링크 · localStorage · reduced-motion ───────────── */
+    console.log('\n[H] 언어 자동 감지 · 딥링크 · 저장 · 모션 최소화');
+    const H1 = await newPage(browser, base, { locale: 'ja-JP', query: '/' });
+    const ph1 = H1.page;
+    check('navigator.language=ja-JP → 자동 ja', await ph1.evaluate(() => document.documentElement.lang === 'ja' && document.documentElement.dataset.lang === 'ja'));
+    check('자동 감지 ja — 픽 제목 日本語', (await ph1.textContent('#pickTitle')).includes('今週登場したClaude Opus 5.6'), await ph1.textContent('#pickTitle'));
+    await ph1.goto(base + '/?lang=zh', { waitUntil: 'domcontentloaded' });
+    await ph1.waitForFunction(() => document.querySelector('#pickTitle')?.textContent.trim().length > 3, null, { timeout: 15000 });
+    check('딥링크 ?lang=zh → 中文', await ph1.evaluate(() => document.documentElement.lang === 'zh-CN' && document.documentElement.dataset.lang === 'zh'));
+    await ph1.goto(base + '/', { waitUntil: 'domcontentloaded' });
+    await ph1.waitForFunction(() => document.querySelector('#pickTitle')?.textContent.trim().length > 3, null, { timeout: 15000 });
+    check('localStorage 저장 — 쿼리 없이 재방문해도 zh 유지', await ph1.evaluate(() => document.documentElement.lang === 'zh-CN'));
+    allErrors.push(['H1', H1.errors]);
+    await H1.ctx.close();
+
+    const H2 = await newPage(browser, base, { locale: 'en-US', query: '/' });
+    check('navigator.language=en-US → 자동 en', await H2.page.evaluate(() => document.documentElement.lang === 'en' && document.getElementById('brandName').textContent.trim() === 'OneulAI'));
+    allErrors.push(['H2', H2.errors]);
+    await H2.ctx.close();
+
+    const HR = await newPage(browser, base, { query: '/?lang=ko&theme=light', reducedMotion: 'reduce' });
+    const motion = await HR.page.evaluate(() => {
+      const d = (sel) => getComputedStyle(document.querySelector(sel)).animationDuration;
+      const s = (sel) => getComputedStyle(document.querySelector(sel)).transitionDuration;
+      return { pick: d('#pickCard'), panel: d('#panel-today'), chip: s('.chip') };
+    });
+    const fast = (v) => v.split(',').every((x) => (x.trim().endsWith('ms') ? parseFloat(x) < 10 : parseFloat(x) < 0.01));
+    check(`reduced-motion — 애니/전환 사실상 0 (${motion.pick} / ${motion.panel} / ${motion.chip})`, fast(motion.pick) && fast(motion.panel) && fast(motion.chip));
+    allErrors.push(['HR', HR.errors]);
+    await HR.ctx.close();
+
+    const HM = await newPage(browser, base, { query: '/?lang=ko&theme=light' });
+    const motionNormal = await HM.page.evaluate(() => { const c = getComputedStyle(document.querySelector('#pickCard')); const p = getComputedStyle(document.querySelector('#panel-today')); const b = getComputedStyle(document.querySelector('#pickOpenBtn')); return { pickDur: c.animationDuration, pickIter: c.animationIterationCount, panelDur: p.animationDuration, pressDur: b.transitionDuration }; });
+    check(`모션 — 픽 카드 첫 진입 0.4s 1회 (${motionNormal.pickDur} × ${motionNormal.pickIter})`, motionNormal.pickDur === '0.4s' && motionNormal.pickIter === '1');
+    check(`모션 — 탭 전환 160ms (${motionNormal.panelDur})`, motionNormal.panelDur === '0.16s');
+    check(`모션 — 눌림 100ms (${motionNormal.pressDur})`, /^0\.1s|0\.1s,/.test(motionNormal.pressDur.split(',')[0].trim()), motionNormal.pressDur);
+    allErrors.push(['HM', HM.errors]);
+    await HM.ctx.close();
 
     /* ───────────── G. 오류 0 ───────────── */
     console.log('\n[G] 오류 검사');

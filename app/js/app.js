@@ -1,7 +1,7 @@
 /* ============================================================
-   오늘의AI (OneulAI) v0.1 — app.js (순수 JS · 외부 라이브러리 0)
+   오늘의AI (OneulAI) v0.2 — app.js (순수 JS · 외부 라이브러리 0)
    데이터: ./data/feed.json (로컬) + GitHub feed/main 브랜치 raw 최신 비교 (원격) + localStorage 캐시 선렌더
-   한/영: 같은 데이터의 별도 ko/en 필드만 사용 (번역 API 0)
+   언어 4개(ko · en · ja · zh): 정적 i18n 사전(번역 API 0) — 피드의 ko/en 필드 + 앱 내 ja/zh 사전
    ============================================================ */
 
 const LS = {
@@ -18,15 +18,110 @@ const FEED_URL_REMOTE_FEED = 'https://raw.githubusercontent.com/seongjoocho/oneu
 const FEED_URL_REMOTE_MAIN = 'https://raw.githubusercontent.com/seongjoocho/oneulai/main/app/data/feed.json';
 const FEED_REMOTE_TIMEOUT_MS = 6000;
 
+const LANGS = ['ko', 'en', 'ja', 'zh'];
+
 /* 표시용 어림 단위 — 상세 스펙에 정확한 수치를 따로 표시한다 */
-const TOK_PER_10K_CHARS = { ko: 8000, en: 2500 };   // 글 1만 자 ≈ 토큰(한글/영문 어림)
+const TOK_PER_10K_CHARS = { ko: 8000, en: 2500, ja: 8000, zh: 6000 };   // 1만 자 ≈ 토큰(언어별 어림)
 const TOK_PER_BOOK = 100000;                        // 장편소설 1권 ≈ 10만 토큰 어림
 
 const RANK_CHIPS = ['all', 'writing', 'coding', 'value', 'free'];
-const ISSUE_KIND_LABEL = { news: ['뉴스', 'News'], paper: ['논문', 'Paper'] };
+const ISSUE_KIND_LABEL = {
+  news: { ko: '뉴스', en: 'News', ja: 'ニュース', zh: '新闻' },
+  paper: { ko: '논문', en: 'Paper', ja: 'ペーパー', zh: '论文' },
+};
 const SRC_LABEL = { hn: 'Hacker News', hf: 'HF Paper', lobsters: 'Lobsters' };
 
-const SHEET_IDS = ['modelSheet', 'compareSheet', 'promptSheet', 'settingsSheet'];
+const SHEET_IDS = ['modelSheet', 'compareSheet', 'promptSheet', 'settingsSheet', 'langSheet'];
+
+/* ───────────── 4개 언어 사전 (ja · zh) ───────────── */
+/* AI 꿀팁 6장 — 제목 · 부제 · 프롬프트 본문 (ko/en 은 피드 tips 사용) */
+const TIP_I18N = {
+  email: {
+    title: { ja: '仕事メールを整える', zh: '润色工作邮件' },
+    desc: {
+      ja: '下書きを丁寧で短く — お願いごとは最初の段落に、次のアクションは最後の行に',
+      zh: '让草稿礼貌又简洁 — 请求放在第一段，下一步放在最后一行',
+    },
+    prompt: {
+      ja: '下のメールの下書きを、丁寧で短くなるように整えてください。お願いごとは最初の段落に先に書き、最後の行には相手にしてほしい次のアクションを1行で書いてください。元の意味は変えないでください。\n\n[メールの下書きを貼り付け]',
+      zh: '请把下面的邮件草稿润色得礼貌、简洁。请求事项先写在第一段，最后一行写清楚希望对方下一步做什么。不要改变原意。\n\n[粘贴邮件草稿]',
+    },
+  },
+  meeting: {
+    title: { ja: '会議を3行に要約', zh: '会议 3 行总结' },
+    desc: {
+      ja: 'メモを3行に縮め、決めるべき3つを「やること — 期限 — 担当」で',
+      zh: '把笔记缩成 3 行，再列出 3 件待定事项「任务 — 期限 — 负责人」',
+    },
+    prompt: {
+      ja: '下の会議メモを3行に要約し、すぐに決めるべき3つだけを「やること — 期限 — 担当」の形式で抜き出してください。分からないことは作り話をせず、確認が必要と書いてください。\n\n[会議メモを貼り付け]',
+      zh: '请把下面的会议笔记总结成 3 行，然后只列出 3 件需要马上决定的事，格式为「任务 — 期限 — 负责人」。不知道的不要编造，注明需要确认。\n\n[粘贴会议笔记]',
+    },
+  },
+  travel: {
+    title: { ja: '旅行の日程表づくり', zh: '规划旅行行程表' },
+    desc: {
+      ja: '都市・日程を入れるだけ — 午前・昼・午後・夜の予定と予約先まで',
+      zh: '只要输入城市和日期 — 上午·午餐·下午·晚上行程到需要预约的地点',
+    },
+    prompt: {
+      ja: '下の都市で2泊3日の旅行日程を組んでください。日ごとに午前・昼・午後・夜に分け、移動にかかる時間と事前に予約が必要な場所を必ず示してください。詰め込みすぎず、1日3〜4か所にしてください。\n\n[都市・日程・予算]',
+      zh: '请为下面的城市规划 3 天 2 晚的旅行行程。按天分成上午、午餐、下午、晚上，并标出路上所需时间和需要提前预约的地方。不要太赶，每天只安排 3~4 个地点。\n\n[城市 · 日期 · 预算]',
+    },
+  },
+  translate: {
+    title: { ja: '自然に翻訳', zh: '自然地翻译' },
+    desc: {
+      ja: '直訳調ではなく普段の言い方で、固有名詞は原語を括弧に',
+      zh: '不用生硬直译，用日常说法，专有名词保留原文并加括号',
+    },
+    prompt: {
+      ja: '下の文章を自然な日本語に翻訳してください。直訳調ではなく普段使う言い方で書き、人名・社名などの固有名詞は原語を括弧に残してください。\n\n[翻訳したい文章を貼り付け]',
+      zh: '请把下面的文字翻译成自然流畅的中文。不要直译腔，用日常说法，人名、公司名等专有名词保留原文并加括号。\n\n[粘贴要翻译的文字]',
+    },
+  },
+  digest: {
+    title: { ja: '長い文書の要点3つ', zh: '长文核心 3 点' },
+    desc: {
+      ja: '契約書・報告書も要点3つを1文ずつ、やることは最後の行に',
+      zh: '合同、报告也只取 3 点各一句，我要做的事放在最后一行',
+    },
+    prompt: {
+      ja: '下の長い文書から、絶対に知っておくべき3つだけを抜き出してください。それぞれ1文で書き、私がすべきことがあれば最後の行に1行で書いてください。\n\n[文書を貼り付け]',
+      zh: '请从下面的长文档中只提取必须知道的 3 点。每点一句话，如果我有需要做的事，请在最后一行写一句。\n\n[粘贴文档]',
+    },
+  },
+  explain: {
+    title: { ja: '難しい内容をやさしく説明', zh: '把难懂的内容讲简单' },
+    desc: {
+      ja: '中学生でも分かるように、たとえ話を1つ入れて5文で',
+      zh: '让中学生也能听懂，用一个比喻，5 句话讲完',
+    },
+    prompt: {
+      ja: '下の内容を、中学生でも分かるように、たとえ話を1つ入れて5文で説明してください。難しい言葉はやさしい言葉に置き換えてください。\n\n[説明が必要な内容を貼り付け]',
+      zh: '请把下面的内容讲得让中学生也能听懂，用一个比喻、5 句话说明白。把难懂的词换成简单的说法。\n\n[粘贴需要解释的内容]',
+    },
+  },
+};
+
+/* 피드 meta 의 고정 문구(ko/en) → ja/zh */
+const META_JA = {
+  '모델·가격: OpenRouter 공개 API · 지능·전략 지수: Artificial Analysis · 코딩 Elo: Design Arena · 이슈: Hacker News · Hugging Face Daily Papers · Lobsters': 'モデル・価格: OpenRouter 公開 API · 知能・戦略指数: Artificial Analysis · コーディング Elo: Design Arena · トピック: Hacker News · Hugging Face Daily Papers · Lobsters',
+  '참고용 정보예요. 최종 가격·조건은 각 공식 사이트에서 확인하세요.': '参考情報です。最終的な価格・条件は各公式サイトでご確認ください。',
+  '이슈 제목·요약은 원문 언어 그대로이며 원문 링크를 함께 제공해요.': 'トピックのタイトル・要約は原文のまま、元記事へのリンク付きで掲載しています。',
+};
+const META_ZH = {
+  '모델·가격: OpenRouter 공개 API · 지능·전략 지수: Artificial Analysis · 코딩 Elo: Design Arena · 이슈: Hacker News · Hugging Face Daily Papers · Lobsters': '模型与价格：OpenRouter 公开 API · 智能与策略指数：Artificial Analysis · 编程 Elo：Design Arena · 热点：Hacker News · Hugging Face Daily Papers · Lobsters',
+  '참고용 정보예요. 최종 가격·조건은 각 공식 사이트에서 확인하세요.': '仅供参考。最终价格与条件请以各官方网站为准。',
+  '이슈 제목·요약은 원문 언어 그대로이며 원문 링크를 함께 제공해요.': '热点标题与摘要保留原文语言，并附原文链接。',
+};
+function metaText(obj) {
+  if (!obj) return '';
+  if (state.lang === 'ko') return obj.ko || '';
+  if (state.lang === 'en') return obj.en || '';
+  const dict = state.lang === 'ja' ? META_JA : META_ZH;
+  return dict[obj.ko] ?? obj.en ?? '';
+}
 
 /* ───────────── 상태 ───────────── */
 const state = {
@@ -64,7 +159,35 @@ const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 function esc(s) {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
-function L(ko, en) { return state.lang === 'ko' ? ko : en; }
+/** 4개 언어 선택 — L(ko, en, ja, zh) */
+function L(ko, en, ja, zh) {
+  const l = state.lang;
+  if (l === 'ko') return ko;
+  if (l === 'ja') return ja != null ? ja : en;
+  if (l === 'zh') return zh != null ? zh : en;
+  return en != null ? en : ko;
+}
+function normalizeLang(v) {
+  const s = String(v ?? '').trim().toLowerCase();
+  if (!s) return null;
+  if (s === 'ko' || s.startsWith('ko-') || s.startsWith('ko_')) return 'ko';
+  if (s === 'ja' || s.startsWith('ja-') || s.startsWith('ja_')) return 'ja';
+  if (s === 'zh' || s.startsWith('zh-') || s.startsWith('zh_')) return 'zh';
+  if (s === 'en' || s.startsWith('en-') || s.startsWith('en_')) return 'en';
+  return null;
+}
+function detectNavigatorLang() {
+  let nav = '';
+  try { nav = String((navigator.languages && navigator.languages[0]) || navigator.language || '').toLowerCase(); } catch { /* 무시 */ }
+  if (nav.startsWith('ko')) return 'ko';
+  if (nav.startsWith('ja')) return 'ja';
+  if (nav.startsWith('zh')) return 'zh';
+  return 'en';
+}
+function htmlLang(l) { return l === 'zh' ? 'zh-CN' : l; }
+function pageTitle() {
+  return L('오늘의AI — 오늘 쓸 AI 1개, 10초 만에', "OneulAI — Today's AI pick in 10 seconds", 'OneulAI — 今日使うAIを10秒で', 'OneulAI — 10 秒找到今天该用的 AI');
+}
 function lsGet(key, fallback) {
   try { const v = localStorage.getItem(key); return v == null ? fallback : JSON.parse(v); } catch { return fallback; }
 }
@@ -86,9 +209,16 @@ function fmtKrw(n) {
   if (n < 10) return `약 ${n.toFixed(1)}원`;
   return `약 ${Math.round(n).toLocaleString('ko-KR')}원`;
 }
+function scoreText(pts) { return L(`${pts}점`, `${pts} pts`, `${pts}点`, `${pts}分`); }
 
-/* 쉬운 단위: 글 1만 자당 비용 */
+/* 쉬운 단위: 글 1만 자당 비용 — ko 는 원(피드 환율), en/ja/zh 는 USD (추측 환율 없음) */
 function costUsd10k(perM) { return (perM || 0) * (TOK_PER_10K_CHARS[state.lang] / 1e6); }
+function fmtUsd10k(usd) {
+  if (usd === 0) return '~$0';
+  if (usd < 0.01) return `~$${usd.toFixed(4)}`;
+  if (usd < 1) return `~$${usd.toFixed(2)}`;
+  return `~$${usd.toFixed(1)}`;
+}
 function costPer10k(perM) {
   const usd = costUsd10k(perM);
   if (state.lang === 'ko') {
@@ -96,18 +226,26 @@ function costPer10k(perM) {
     if (rate) return fmtKrw(usd * rate);
     return usd < 0.01 ? `약 $${usd.toFixed(4)}` : `약 $${usd.toFixed(2)}`;
   }
-  if (usd === 0) return '~$0';
-  if (usd < 0.01) return `~$${usd.toFixed(4)}`;
-  if (usd < 1) return `~$${usd.toFixed(2)}`;
-  return `~$${usd.toFixed(1)}`;
+  const s = fmtUsd10k(usd);
+  return state.lang === 'zh' ? s.replace(/^~/, '约 ') : s;
 }
-function shortCost(m) { return m.free ? L('무료', 'Free') : costPer10k(m.pavg); }
+function shortCost(m) { return m.free ? L('무료', 'Free', '無料', '免费') : costPer10k(m.pavg); }
 function per10kText(m) {
-  if (m.free) return L('무료', 'Free');
-  return state.lang === 'ko' ? `글 1만 자 ${costPer10k(m.pavg)}` : `${costPer10k(m.pavg)} / 10k chars`;
+  if (m.free) return L('무료', 'Free', '無料', '免费');
+  const c = costPer10k(m.pavg);
+  if (state.lang === 'ko') return `글 1만 자 ${c}`;
+  return `${c} / ${state.lang === 'en' ? '10k chars' : '1万字'}`;
+}
+/** 한 줄용 짧은 가격: ko `1만 자 약 128원` · en `~$0.03 / 10k chars` · ja/zh `~$0.10 / 1万字` */
+function per10kCompact(perM) {
+  const c = costPer10k(perM);
+  if (state.lang === 'ko') return `1만 자 ${c}`;
+  return `${c} / ${state.lang === 'en' ? '10k chars' : '1万字'}`;
 }
 function per10kSide(perM) {
-  return state.lang === 'ko' ? `글 1만 자 ${costPer10k(perM)}` : `${costPer10k(perM)} / 10k chars`;
+  const c = costPer10k(perM);
+  if (state.lang === 'ko') return `글 1만 자 ${c}`;
+  return `${c} / ${state.lang === 'en' ? '10k chars' : '1万字'}`;
 }
 
 /* 쉬운 단위: 컨텍스트 = 책 권수 */
@@ -118,26 +256,33 @@ function ctxText(ctx) {
     if (ctx >= TOK_PER_BOOK) return books >= 2 ? `장편소설 약 ${Math.round(books)}권` : `장편소설 약 ${Math.round(books * 10) / 10}권`;
     return `긴 보고서 약 ${Math.max(1, Math.round(ctx / 10000))}편`;
   }
-  if (ctx >= TOK_PER_BOOK) return books >= 2 ? `~${Math.round(books)} novels` : `~${Math.round(books * 10) / 10} novels`;
-  return `~${Math.max(1, Math.round(ctx / 10000))} long reports`;
+  if (state.lang === 'en') {
+    if (ctx >= TOK_PER_BOOK) return books >= 2 ? `~${Math.round(books)} novels` : `~${Math.round(books * 10) / 10} novels`;
+    return `~${Math.max(1, Math.round(ctx / 10000))} long reports`;
+  }
+  const n = books >= 2 ? Math.round(books) : Math.round(books * 10) / 10;
+  const reports = Math.max(1, Math.round(ctx / 10000));
+  if (state.lang === 'ja') return ctx >= TOK_PER_BOOK ? `長編小説 約${n}冊` : `長いレポート 約${reports}本`;
+  return ctx >= TOK_PER_BOOK ? `长篇小说约 ${n} 本` : `长报告约 ${reports} 篇`;
 }
 
 function relTime(ts) {
   if (!ts) return '';
   const diff = Math.max(0, Date.now() - ts);
   const min = Math.floor(diff / 60000);
-  if (min < 1) return L('방금', 'just now');
-  if (min < 60) return L(`${min}분 전`, `${min}m ago`);
+  if (min < 1) return L('방금', 'just now', 'たった今', '刚刚');
+  if (min < 60) return L(`${min}분 전`, `${min}m ago`, `${min}分前`, `${min} 分钟前`);
   const hr = Math.floor(min / 60);
-  if (hr < 24) return L(`${hr}시간 전`, `${hr}h ago`);
+  if (hr < 24) return L(`${hr}시간 전`, `${hr}h ago`, `${hr}時間前`, `${hr} 小时前`);
   const day = Math.floor(hr / 24);
-  if (day < 7) return L(`${day}일 전`, `${day}d ago`);
+  if (day < 7) return L(`${day}일 전`, `${day}d ago`, `${day}日前`, `${day} 天前`);
   const d = new Date(ts + 9 * 3600 * 1000);
-  return `${d.getUTCMonth() + 1}.${String(d.getUTCDate()).padStart(2, '0')}`;
+  return state.lang === 'ko' ? `${d.getUTCMonth() + 1}.${String(d.getUTCDate()).padStart(2, '0')}` : `${d.getUTCMonth() + 1}/${String(d.getUTCDate()).padStart(2, '0')}`;
 }
 function feedTimeLabel(ms) {
   try {
-    return new Intl.DateTimeFormat(state.lang === 'ko' ? 'ko-KR' : 'en-US', {
+    const loc = { ko: 'ko-KR', en: 'en-US', ja: 'ja-JP', zh: 'zh-CN' }[state.lang] || 'en-US';
+    return new Intl.DateTimeFormat(loc, {
       timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
     }).format(new Date(ms));
   } catch { return ''; }
@@ -157,6 +302,51 @@ function dispName(m) {
   return (m.dn || (m.dn = String(m.n || '').replace(/\s*\(free\)\s*$/i, '')));
 }
 
+/* ───────────── AI 꿀팁 · 픽 문장 현지화 ───────────── */
+function tipField(t, field) {
+  if (!t) return '';
+  const l = state.lang;
+  if (l === 'ko') return t[field]?.ko ?? '';
+  if (l === 'en') return t[field]?.en ?? '';
+  const tr = TIP_I18N[t.id]?.[field]?.[l];
+  return tr ?? t[field]?.en ?? '';
+}
+function pickPromptText(p) {
+  const tip = tipById.get(p.tipId);
+  if (tip) return tipField(tip, 'prompt');
+  return state.lang === 'ko' ? p.prompt.ko : p.prompt.en;
+}
+function pctInText(reason) {
+  const s = `${reason?.ko || ''} ${reason?.en || ''}`;
+  const mm = /(\d+(?:\.\d+)?)\s*%/.exec(s);
+  return mm ? mm[1] : null;
+}
+/** 「오늘의 AI 픽」 제목 — ko/en 은 피드 문장, ja/zh 는 같은 신호 템플릿 */
+function pickChangedText(p) {
+  if (state.lang === 'ko') return p.changed.ko;
+  if (state.lang === 'en') return p.changed.en;
+  const name = p.name || '';
+  const m = modelById.get(p.modelId);
+  if (state.lang === 'ja') {
+    if (p.signal === 'new-top') return `今週登場した${name}が総合性能1位に`;
+    if (p.signal === 'price-drop') {
+      const pct = pctInText(p.reason);
+      return pct ? `${name}の価格が${pct}%下がりました — 今が使いどきです` : `${name}の価格が下がりました — 今が使いどきです`;
+    }
+    if (p.signal === 'free-change') return `無料1位が変わりました — 今は${name}`;
+    if (p.signal === 'same') return `昨日と同じ1位です — 今日も${name}`;
+    return `今日の性能1位は${name} — 知能指数${m?.ii ?? '—'}点`;
+  }
+  if (p.signal === 'new-top') return `本周新发布的${name}登上了综合性能第一`;
+  if (p.signal === 'price-drop') {
+    const pct = pctInText(p.reason);
+    return pct ? `${name} 价格下降了 ${pct}% — 现在正是使用的好时机` : `${name} 价格下降了 — 现在正是使用的好时机`;
+  }
+  if (p.signal === 'free-change') return `免费第一换人了 — 现在是 ${name}`;
+  if (p.signal === 'same') return `与昨天相同的第 1 名 — 今天还是 ${name}`;
+  return `今日性能第一是${name} — 智能指数 ${m?.ii ?? '—'} 分`;
+}
+
 /* ───────────── 테마 · 글씨 크기 · 언어 ───────────── */
 const mqDark = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
 
@@ -166,7 +356,7 @@ function applyTheme() {
   document.documentElement.dataset.theme = resolved;
   document.documentElement.style.colorScheme = resolved;
   const meta = $('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', resolved === 'dark' ? '#0B0E16' : '#F5F5F7');
+  if (meta) meta.setAttribute('content', resolved === 'dark' ? '#000000' : '#F5F5F7');
 }
 if (mqDark && mqDark.addEventListener) {
   mqDark.addEventListener('change', () => { if (state.themePref === 'system') applyTheme(); });
@@ -194,18 +384,15 @@ function detectFontScale() {
 }
 
 function setLang(lang, { persist = true } = {}) {
-  state.lang = lang === 'en' ? 'en' : 'ko';
+  const next = normalizeLang(lang) || 'en';
+  state.lang = next;
   if (persist) lsSet(LS.lang, state.lang);
-  document.documentElement.lang = state.lang;
+  document.documentElement.lang = htmlLang(state.lang);
   document.documentElement.dataset.lang = state.lang;
-  document.title = L('오늘의AI — 오늘 쓸 AI 1개, 10초 만에', "OneulAI — Today's AI pick in 10 seconds");
-  $$('.lang-opt').forEach((b) => {
-    const on = b.dataset.langOpt === state.lang;
-    b.classList.toggle('is-on', on);
-    b.setAttribute('aria-pressed', on ? 'true' : 'false');
-  });
+  document.title = pageTitle();
   render();
   if (state.openSheet === 'settingsSheet') renderSettingsSheet();
+  if (state.openSheet === 'langSheet') renderLangSheet();
   if (state.openSheet === 'modelSheet') renderModelSheet();
   if (state.openSheet === 'compareSheet') renderCompareSheet();
   if (state.openSheet === 'promptSheet') renderPromptSheet();
@@ -277,6 +464,10 @@ function applyFeedData(data, source = 'local') {
 }
 
 let refreshing = false;
+function setRefreshSpin(on) {
+  const icon = document.querySelector('#setRefresh .set-row-ico');
+  if (icon) icon.classList.toggle('is-spinning', !!on);
+}
 async function loadFeed(silent = false) {
   const { data, source } = await fetchFeed();
   applyFeedData(data, source);
@@ -287,24 +478,27 @@ async function loadFeed(silent = false) {
 async function refreshFeed() {
   if (refreshing) return false;
   refreshing = true;
-  el.refreshBtn?.classList.add('is-spinning');
+  setRefreshSpin(true);
   try {
     await loadFeed(true);
-    toast(L('최신 정보로 불러왔어요', 'Updated with the latest'));
+    toast(L('최신 정보로 불러왔어요', 'Updated with the latest', '最新情報に更新しました', '已更新为最新信息'));
+    if (state.openSheet === 'settingsSheet') renderSettingsSheet();
     return true;
   } catch {
-    toast(L('불러오지 못했어요 · 잠시 뒤 다시', "Couldn't refresh — try again"));
+    toast(L('불러오지 못했어요 · 잠시 뒤 다시', "Couldn't refresh — try again", '読み込めませんでした · しばらくしてから再試行してください', '加载失败 · 请稍后重试'));
     return false;
   } finally {
     refreshing = false;
-    el.refreshBtn?.classList.remove('is-spinning');
+    setRefreshSpin(false);
   }
 }
 function updateOfflineBanner() {
   if (!el.offlineBanner) return;
   const offline = (typeof navigator !== 'undefined' && navigator.onLine === false) || offlineFromFetch;
   el.offlineBanner.hidden = !offline;
-  el.offlineBanner.textContent = offline ? L('오프라인 상태예요 · 마지막으로 받은 정보를 보여 드려요', "You're offline — showing the last saved data") : '';
+  el.offlineBanner.textContent = offline
+    ? L('오프라인 상태예요 · 마지막으로 받은 정보를 보여 드려요', "You're offline — showing the last saved data", 'オフラインです · 最後に取得した情報を表示しています', '当前离线 · 正在显示上次获取的信息')
+    : '';
 }
 
 /* ───────────── 렌더: 공통 ───────────── */
@@ -329,72 +523,111 @@ function render() {
 }
 
 function applyStaticTexts() {
-  el.brandName.textContent = L('오늘의AI', 'OneulAI');
-  el.pickEyebrow.textContent = L('오늘의 AI 픽', "Today's AI Pick");
-  el.pickOpenBtn.textContent = L('바로 쓰기', 'Open & use');
-  el.pickDetailBtn.textContent = L('자세히 보기', 'Details');
-  el.pickCopyBtn.textContent = L('복사', 'Copy');
+  el.brandName.textContent = L('오늘의AI', 'OneulAI', 'OneulAI', 'OneulAI');
+  el.pickEyebrow.textContent = L('오늘의 AI 픽', "Today's AI Pick", '今日のAIピック', '今日 AI 精选');
+  el.pickOpenBtn.textContent = L('바로 쓰기', 'Open & use', '今すぐ使う', '立即使用');
+  el.pickDetailBtn.textContent = L('자세히 보기', 'Details', '詳細を見る', '查看详情');
+  el.pickCopyBtn.textContent = L('복사', 'Copy', 'コピー', '复制');
+  el.pickCopyBtn.setAttribute('aria-label', L('프롬프트 복사', 'Copy prompt', 'プロンプトをコピー', '复制提示词'));
+  el.pickPromptOpenBtn.title = L('크게 보기', 'View full', '大きく表示', '放大查看');
   el.pickNote.textContent = L(
-    '점수·가격은 아래 출처 기준의 참고용 정보예요. 최종 가격은 공식 사이트에서 확인하세요.',
-    'Scores and prices are for reference — check the official site for final pricing.',
+    '참고용 정보 · 최종 가격은 공식 사이트에서 확인하세요',
+    'Reference only · check official sites for prices',
+    '参考情報 · 最終価格は公式サイトでご確認ください',
+    '仅供参考 · 最终价格请以官网为准',
   );
-  el.tipsHeading.textContent = L('AI 꿀팁', 'AI Tips');
-  el.tipsSub.textContent = L('눌러서 복사 — 오늘 바로 쓰세요', 'Tap to copy — use today');
-  el.issuesHeading.textContent = L('AI 이슈', 'AI Issues');
-  el.changesHeading.textContent = L('무료·가격 변동', 'Free & price moves');
-  el.goFreeBtn.textContent = L('모두 보기 →', 'See all →');
-  el.issueNote.textContent = feed?.meta?.dataNote ? (state.lang === 'ko' ? feed.meta.dataNote.ko : feed.meta.dataNote.en) : '';
-  el.rankHeading.textContent = L('AI 순위', 'AI Rankings');
-  el.freeHeading.textContent = L('무료 AI', 'Free AI');
-  el.searchHeading.textContent = L('검색 결과', 'Search results');
-  el.newHeading.textContent = L('새로 나온 AI', 'Just launched');
-  el.dropHeading.textContent = L('가격 인하', 'Price drops');
-  el.savedHeading.textContent = L('저장함', 'Saved');
-  el.savedClear.textContent = L('전체 비우기', 'Clear all');
-  el.savedModelsHeading.textContent = L('저장한 모델', 'Saved models');
-  el.savedIssuesHeading.textContent = L('저장한 이슈', 'Saved issues');
-  el.searchInput.placeholder = L('모델 이름으로 찾기 (예: Claude, GPT, 무료)', 'Search models (e.g. Claude, GPT)');
-  el.searchInput.setAttribute('aria-label', L('모델 이름 검색', 'Search models'));
-  el.compareOpen.textContent = L(`비교하기 (${state.compare.length})`, `Compare (${state.compare.length})`);
-  el.compareClear.textContent = L('비우기', 'Clear');
-  el.scrollFab.setAttribute('aria-label', L('맨 위로', 'Back to top'));
-  const tabLabels = { today: L('오늘', 'Today'), rankings: L('순위', 'Rankings'), free: L('무료·가격', 'Free & Prices'), saved: L('저장함', 'Saved') };
+  el.tipsHeading.textContent = L('AI 꿀팁', 'AI Tips', 'AIのコツ', 'AI 技巧');
+  el.tipsSub.textContent = L('눌러서 복사 — 오늘 바로 쓰세요', 'Tap to copy — use today', 'タップでコピー — 今日すぐ使える', '点按复制 — 今天就能用');
+  el.issuesHeading.textContent = L('AI 이슈', 'AI Issues', 'AIトピック', 'AI 热点');
+  el.changesHeading.textContent = L('무료·가격 변동', 'Free & price moves', '無料・価格の動き', '免费·价格变动');
+  el.goFreeBtn.textContent = L('모두 보기 →', 'See all →', 'すべて見る →', '查看全部 →');
+  el.issueNote.textContent = metaText(feed?.meta?.dataNote);
+  el.rankHeading.textContent = L('AI 순위', 'AI Rankings', 'AIランキング', 'AI 排名');
+  el.freeHeading.textContent = L('무료 AI', 'Free AI', '無料AI', '免费 AI');
+  el.searchHeading.textContent = L('검색 결과', 'Search results', '検索結果', '搜索结果');
+  el.newHeading.textContent = L('새로 나온 AI', 'Just launched', '新登場のAI', '新上线的 AI');
+  el.dropHeading.textContent = L('가격 인하', 'Price drops', '値下げ', '降价');
+  el.savedHeading.textContent = L('저장함', 'Saved', '保存済み', '收藏');
+  el.savedClear.textContent = L('전체 비우기', 'Clear all', 'すべてクリア', '全部清空');
+  el.savedModelsHeading.textContent = L('저장한 모델', 'Saved models', '保存したモデル', '已收藏的模型');
+  el.savedIssuesHeading.textContent = L('저장한 이슈', 'Saved issues', '保存したトピック', '已收藏的热点');
+  el.searchInput.placeholder = L('모델 이름으로 찾기 (예: Claude, GPT, 무료)', 'Search models (e.g. Claude, GPT)', 'モデル名で検索（例: Claude, GPT, 無料）', '按模型名称搜索（例：Claude、GPT、免费）');
+  el.searchInput.setAttribute('aria-label', L('모델 이름 검색', 'Search models', 'モデル名を検索', '搜索模型名称'));
+  el.compareOpen.textContent = L(`비교하기 (${state.compare.length})`, `Compare (${state.compare.length})`, `比較する (${state.compare.length})`, `对比 (${state.compare.length})`);
+  el.compareClear.textContent = L('비우기', 'Clear', 'クリア', '清空');
+  el.compareClear.setAttribute('aria-label', L('비교 비우기', 'Clear comparison', '比較をクリア', '清空对比'));
+  el.scrollFab.setAttribute('aria-label', L('맨 위로', 'Back to top', '一番上へ', '回到顶部'));
+  el.scrollFab.title = L('맨 위로', 'Back to top', '一番上へ', '回到顶部');
+  if (el.langBtn) {
+    el.langBtn.setAttribute('aria-label', L('언어', 'Language', '言語', '语言'));
+    el.langBtn.title = L('언어', 'Language', '言語', '语言');
+  }
+  if (el.settingsBtn) {
+    el.settingsBtn.setAttribute('aria-label', L('설정', 'Settings', '設定', '设置'));
+    el.settingsBtn.title = L('설정', 'Settings', '設定', '设置');
+  }
+  const tabLabels = {
+    today: L('오늘', 'Today', '今日', '今日'),
+    rankings: L('순위', 'Rankings', 'ランキング', '排名'),
+    free: L('무료·가격', 'Prices', '無料・価格', '免费·价格'),
+    saved: L('저장함', 'Saved', '保存済み', '收藏'),
+  };
+  const tabAria = {
+    today: L('오늘', 'Today', '今日', '今日'),
+    rankings: L('순위', 'Rankings', 'ランキング', '排名'),
+    free: L('무료·가격', 'Free & Prices', '無料・価格', '免费·价格'),
+    saved: L('저장함', 'Saved', '保存済み', '收藏'),
+  };
   for (const key of Object.keys(tabLabels)) {
     const lbl = document.getElementById(`tabLabel-${key}`);
     if (lbl) lbl.textContent = tabLabels[key];
     const btn = document.getElementById(`tab-${key}`);
-    if (btn) btn.setAttribute('aria-label', state.lang === 'ko' ? { today: '오늘', rankings: '순위', free: '무료·가격', saved: '저장함' }[key] : tabLabels[key]);
+    if (btn) btn.setAttribute('aria-label', tabAria[key]);
   }
+  if (el.tabbar) el.tabbar.setAttribute('aria-label', L('메인 탭', 'Main tabs', 'メインタブ', '主标签'));
+  const issueFiltersEl = document.getElementById('issueFilters');
+  if (issueFiltersEl) issueFiltersEl.setAttribute('aria-label', L('이슈 필터', 'Issue filter', 'トピックの絞り込み', '热点筛选'));
+  if (el.rankChips) el.rankChips.setAttribute('aria-label', L('순위 종류', 'Ranking type', 'ランキングの種類', '排名类型'));
   $$('#issueFilters .chip').forEach((c) => {
     const f = c.dataset.issueFilter;
-    c.textContent = f === 'all' ? L('전체', 'All') : f === 'news' ? L('뉴스', 'News') : L('논문', 'Papers');
+    c.textContent = f === 'all' ? L('전체', 'All', 'すべて', '全部') : f === 'news' ? L('뉴스', 'News', 'ニュース', '新闻') : L('논문', 'Papers', 'ペーパー', '论文');
     c.setAttribute('aria-pressed', c.classList.contains('is-on') ? 'true' : 'false');
   });
-  el.rankMore.textContent = L('더 보기', 'Show more');
-  el.compareTitle.textContent = L('모델 비교', 'Compare models');
-  el.promptSheetTitle.textContent = L('프롬프트', 'Prompt');
-  el.settingsTitle.textContent = L('설정', 'Settings');
-  el.modelSheetTitle.textContent = L('모델 상세', 'Model details');
-  document.querySelectorAll('.sheet-close').forEach((b) => b.setAttribute('aria-label', L('닫기', 'Close')));
+  el.rankMore.textContent = L('더 보기', 'Show more', 'もっと見る', '查看更多');
+  el.compareTitle.textContent = L('모델 비교', 'Compare models', 'モデル比較', '模型对比');
+  el.promptSheetTitle.textContent = L('프롬프트', 'Prompt', 'プロンプト', '提示词');
+  el.settingsTitle.textContent = L('설정', 'Settings', '設定', '设置');
+  el.modelSheetTitle.textContent = L('모델 상세', 'Model details', 'モデルの詳細', '模型详情');
+  document.querySelectorAll('.sheet-close').forEach((b) => b.setAttribute('aria-label', L('닫기', 'Close', '閉じる', '关闭')));
   el.savedEmpty.textContent = L(
     '저장한 모델과 이슈가 여기에 모여요. 카드의 북마크를 눌러 보세요.',
     'Bookmarked models and issues show up here. Tap the bookmark on any card.',
+    '保存したモデルとトピックがここに集まります。カードのブックマークを押してみてください。',
+    '收藏的模型和热点会集中显示在这里。点按卡片上的书签试试。',
   );
 }
 
 function renderHeaderStat() {
   if (!el.statLine) return;
-  if (!feed) { el.statLine.textContent = L('불러오는 중…', 'Loading…'); return; }
+  if (!feed) { el.statLine.textContent = L('불러오는 중…', 'Loading…', '読み込み中…', '加载中…'); return; }
   const ms = feed.meta.generatedAtMs || Date.parse(feed.meta.generatedAt);
   const when = feedTimeShort(ms);
   const c = feed.meta.counts || {};
   el.statLine.textContent = state.lang === 'ko'
     ? `${when} · 모델 ${c.models}개`
-    : `${when} · ${c.models} models`;
+    : state.lang === 'ja'
+      ? `${when} · モデル ${c.models}件`
+      : state.lang === 'zh'
+        ? `${when} · 模型 ${c.models} 个`
+        : `${when} · ${c.models} models`;
   const titleBits = state.lang === 'ko'
     ? `무료 ${c.free}개 · 기준 ${when} KST`
-    : `${c.free} free · updated ${when} KST`;
-  el.statLine.parentElement.setAttribute('title', `${titleBits} · ${feed.meta.attribution ? (state.lang === 'ko' ? feed.meta.attribution.ko : feed.meta.attribution.en) : ''}`);
+    : state.lang === 'ja'
+      ? `無料 ${c.free}件 · 基準 ${when} KST`
+      : state.lang === 'zh'
+        ? `免费 ${c.free} 个 · 截至 ${when} KST`
+        : `${c.free} free · updated ${when} KST`;
+  el.statLine.parentElement.setAttribute('title', `${titleBits} · ${feed.meta.attribution ? metaText(feed.meta.attribution) : ''}`);
 }
 
 /* ───────────── 렌더: ① 오늘 ───────────── */
@@ -403,32 +636,40 @@ function renderPick() {
   const p = feed.pick;
   const m = modelById.get(p.modelId);
   const signalLabels = {
-    'new-top': L('새 모델 1위', 'New #1'),
-    'price-drop': L('가격 인하', 'Price drop'),
-    'free-change': L('무료 1위 교체', 'Free leader changed'),
-    same: L('어제와 동일', 'Same as yesterday'),
-    top: L('오늘의 1위', "Today's #1"),
+    'new-top': L('새 모델 1위', 'New #1', '新モデル1位', '新模型第一'),
+    'price-drop': L('가격 인하', 'Price drop', '値下げ', '降价'),
+    'free-change': L('무료 1위 교체', 'Free leader changed', '無料1位が交代', '免费第一更换'),
+    same: L('어제와 동일', 'Same as yesterday', '昨日と同じ', '与昨天相同'),
+    top: L('오늘의 1위', "Today's #1", '今日の1位', '今日第一'),
   };
   el.pickSignal.textContent = signalLabels[p.signal] || '';
   el.pickSignal.dataset.signal = p.signal || 'top';
-  el.pickTitle.textContent = state.lang === 'ko' ? p.changed.ko : p.changed.en;
+  el.pickTitle.textContent = pickChangedText(p);
   el.pickModelName.textContent = String(p.name || '').replace(/\s*\(free\)\s*$/i, '');
-  el.pickModelProvider.textContent = `${p.provider}${m && !m.free ? ' · ' + per10kText(m) : (m && m.free ? ' · ' + L('무료', 'Free') : '')}`;
-  // 픽 이유도 쉬운 단위로 다시 조립한다 (원시 $/1M·토큰 수치는 상세 시트 '상세 스펙'에만)
+  // 제공사 줄은 이름만 (가격은 아래 pick-reason 에 한 번만)
+  el.pickModelProvider.textContent = p.provider || '';
+  // 픽 이유 — 쉬운 단위 한 줄: 점수 · 글 1만 자 가격 · 책 권수
   if (m) {
     const bits = [];
-    if (m.ii != null) bits.push(L(`종합 ${m.ii}점`, `${m.ii} pts overall`));
-    bits.push(m.free ? L('무료', 'Free') : per10kText(m));
+    if (m.ii != null) bits.push(scoreText(m.ii));
+    bits.push(m.free ? L('무료', 'Free', '無料', '免费') : per10kCompact(m.pavg));
     bits.push(ctxText(m.ctx));
     el.pickReason.textContent = bits.join(' · ');
   } else {
     el.pickReason.textContent = state.lang === 'ko' ? p.reason.ko : p.reason.en;
   }
-  el.pickOpenBtn.textContent = L('바로 쓰기', 'Open & use');
+  el.pickOpenBtn.textContent = L('바로 쓰기', 'Open & use', '今すぐ使う', '立即使用');
   el.pickOpenBtn.href = p.url;
-  el.pickPromptLabel.textContent = state.lang === 'ko' ? p.promptLabel.ko : p.promptLabel.en;
-  el.pickPromptText.textContent = state.lang === 'ko' ? p.prompt.ko : p.prompt.en;
-  el.pickCopyBtn.textContent = L('복사', 'Copy');
+  const tip = tipById.get(p.tipId);
+  const tipTitle = tip ? tipField(tip, 'title') : '';
+  el.pickPromptLabel.textContent = L(
+    `바로 쓰는 프롬프트 · ${tipTitle}`,
+    `Prompt to copy · ${tipTitle}`,
+    `すぐ使えるプロンプト · ${tipTitle}`,
+    `即用提示词 · ${tipTitle}`,
+  );
+  el.pickPromptText.textContent = pickPromptText(p);
+  el.pickCopyBtn.textContent = L('복사', 'Copy', 'コピー', '复制');
   el.pickCopyBtn.classList.remove('is-done');
 }
 
@@ -450,9 +691,9 @@ function renderTips() {
   const todayTipId = feed.pick?.tipId;
   el.tipsList.innerHTML = tips.map((t) => {
     const isToday = t.id === todayTipId;
-    const title = state.lang === 'ko' ? t.title.ko : t.title.en;
-    const desc = state.lang === 'ko' ? t.desc.ko : t.desc.en;
-    const prompt = state.lang === 'ko' ? t.prompt.ko : t.prompt.en;
+    const title = tipField(t, 'title');
+    const desc = tipField(t, 'desc');
+    const prompt = tipField(t, 'prompt');
     return `
       <article class="tip-card${isToday ? ' is-today' : ''}" data-tip-id="${esc(t.id)}">
         <div class="tip-top">
@@ -460,10 +701,10 @@ function renderTips() {
           <h3 class="tip-title">${esc(title)}</h3>
         </div>
         <p class="tip-desc">${esc(desc)}</p>
-        <button class="tip-preview" type="button" data-open-tip="${esc(t.id)}" aria-label="${esc(L('프롬프트 크게 보기', 'Open prompt'))}: ${esc(title)}">${esc(prompt)}</button>
+        <button class="tip-preview" type="button" data-open-tip="${esc(t.id)}" aria-label="${esc(L('프롬프트 크게 보기', 'Open prompt', 'プロンプトを大きく表示', '放大查看提示词'))}: ${esc(title)}">${esc(prompt)}</button>
         <div class="tip-foot">
-          <span class="tip-today-tag">${isToday ? esc(L('오늘의 픽 프롬프트', "Today's pick prompt")) : ''}</span>
-          <button class="tip-copy" type="button" data-copy-tip="${esc(t.id)}">${esc(L('복사', 'Copy'))}</button>
+          <span class="tip-today-tag">${isToday ? esc(L('오늘의 픽 프롬프트', "Today's pick prompt", '今日のピックのプロンプト', '今日精选提示词')) : ''}</span>
+          <button class="tip-copy" type="button" data-copy-tip="${esc(t.id)}">${esc(L('복사', 'Copy', 'コピー', '复制'))}</button>
         </div>
       </article>`;
   }).join('');
@@ -477,20 +718,22 @@ function issueCardHtml(it) {
   const kind = ISSUE_KIND_LABEL[it.kind] || ISSUE_KIND_LABEL.news;
   const metaBits = [];
   if (it.points > 0) metaBits.push(`<span>▲ ${fmtInt(it.points)}</span>`);
-  if (it.comments > 0) metaBits.push(`<span>${state.lang === 'ko' ? '댓글 ' + fmtInt(it.comments) : fmtInt(it.comments) + ' comments'}</span>`);
+  if (it.comments > 0) {
+    metaBits.push(`<span>${state.lang === 'ko' ? '댓글 ' + fmtInt(it.comments) : state.lang === 'ja' ? 'コメント ' + fmtInt(it.comments) : state.lang === 'zh' ? '评论 ' + fmtInt(it.comments) : fmtInt(it.comments) + ' comments'}</span>`);
+  }
   if (it.ts) metaBits.push(`<span>${esc(relTime(it.ts))}</span>`);
-  metaBits.push(`<a class="meta-link" href="${esc(it.discuss || it.url)}" target="_blank" rel="noopener noreferrer">${esc(L('원문 보기 ↗', 'Source ↗'))}</a>`);
+  metaBits.push(`<a class="meta-link" href="${esc(it.discuss || it.url)}" target="_blank" rel="noopener noreferrer">${esc(L('원문 보기 ↗', 'Source ↗', '原文を見る ↗', '查看原文 ↗'))}</a>`);
   return `
     <article class="issue-item" data-issue-id="${esc(it.id)}">
       <div class="issue-top">
         <span class="src-badge" data-src="${esc(it.src)}">${esc(SRC_LABEL[it.src] || it.src)}</span>
-        <span class="kind-badge">${esc(state.lang === 'ko' ? kind[0] : kind[1])}</span>
+        <span class="kind-badge">${esc(kind[state.lang] || kind.en)}</span>
         ${it.domain ? `<span class="kind-badge">${esc(it.domain)}</span>` : ''}
       </div>
       <a class="issue-title" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer" data-issue-open="${esc(it.id)}">${esc(it.title)}</a>
       ${it.summary ? `<p class="issue-summary">${esc(it.summary)}</p>` : ''}
       <div class="issue-meta">${metaBits.join('')}</div>
-      <button class="issue-save${saved ? ' is-on' : ''}" type="button" data-save-issue="${esc(it.id)}" aria-pressed="${saved ? 'true' : 'false'}" aria-label="${esc(saved ? L('저장 취소', 'Remove bookmark') : L('저장', 'Save'))}">${saved ? BOOKMARK_ON_SVG : BOOKMARK_SVG}</button>
+      <button class="issue-save${saved ? ' is-on' : ''}" type="button" data-save-issue="${esc(it.id)}" aria-pressed="${saved ? 'true' : 'false'}" aria-label="${esc(saved ? L('저장 취소', 'Remove bookmark', '保存を解除', '取消收藏') : L('저장', 'Save', '保存', '收藏'))}">${saved ? BOOKMARK_ON_SVG : BOOKMARK_SVG}</button>
     </article>`;
 }
 
@@ -498,9 +741,9 @@ function renderIssues() {
   if (!feed) return;
   const all = feed.issues || [];
   const list = state.issueFilter === 'all' ? all : all.filter((it) => it.kind === state.issueFilter);
-  el.issuesSub.textContent = L(`${list.length}건 · 원문 언어 그대로`, `${list.length} items · original language`);
+  el.issuesSub.textContent = L(`${list.length}건 · 원문 언어 그대로`, `${list.length} items · original language`, `${list.length}件 · 原文のまま`, `${list.length} 条 · 保留原文语言`);
   el.issueList.innerHTML = list.map(issueCardHtml).join('');
-  el.issueNote.textContent = feed.meta.dataNote ? (state.lang === 'ko' ? feed.meta.dataNote.ko : feed.meta.dataNote.en) : '';
+  el.issueNote.textContent = metaText(feed.meta.dataNote);
   $$('#issueFilters .chip').forEach((c) => {
     const on = c.dataset.issueFilter === state.issueFilter;
     c.classList.toggle('is-on', on);
@@ -535,14 +778,14 @@ function renderChanges() {
   if (freeTop) {
     cards.push(`
       <button class="change-card" type="button" data-open-model="${esc(freeTop.id)}">
-        <span class="change-badge" data-kind="free">${esc(L('무료 1등', 'Top free'))}</span>
+        <span class="change-badge" data-kind="free">${esc(L('무료 1등', 'Top free', '無料1位', '免费第一'))}</span>
         <span class="change-main"><span class="change-name">${esc(dispName(freeTop))}</span><span class="change-sub">${esc(ctxText(freeTop.ctx))}</span></span>
       </button>`);
   }
   if (feed.changes?.basis === 'created') {
-    cards.push(`<div class="change-empty">${esc(L('첫 가격 스냅샷을 저장했어요. 다음 수집부터 가격 인하·변동을 자동으로 잡아 드려요.', 'First price snapshot saved — price moves will show from the next update.'))}</div>`);
+    cards.push(`<div class="change-empty">${esc(L('첫 가격 스냅샷을 저장했어요. 다음 수집부터 가격 인하·변동을 자동으로 잡아 드려요.', 'First price snapshot saved — price moves will show from the next update.', '最初の価格スナップショットを保存しました。次の収集から値下げ・変動を自動でお知らせします。', '已保存第一份价格快照。从下次采集起会自动捕捉降价和变动。'))}</div>`);
   } else if (!drops.length) {
-    cards.push(`<div class="change-empty">${esc(L('직전 수집과 비교해 내려간 가격은 없어요.', 'No price drops since the last update.'))}</div>`);
+    cards.push(`<div class="change-empty">${esc(L('직전 수집과 비교해 내려간 가격은 없어요.', 'No price drops since the last update.', '前回の収集と比べて下がった価格はありません。', '与上次采集相比没有降价。'))}</div>`);
   }
   el.changesList.innerHTML = cards.join('');
 }
@@ -552,23 +795,20 @@ function topBoxHtml(kind, modelId, label) {
   const m = modelById.get(modelId);
   if (!m) return '';
   let metric = '';
-  let metricSub = '';
   if (kind === 'overall') {
-    metric = m.ii != null ? L(`종합 ${m.ii}점`, `${m.ii} pts overall`) : L('순위 1위', '#1');
-    metricSub = per10kText(m);
+    const score = m.ii != null ? scoreText(m.ii) : L('순위 1위', '#1', '1位', '第 1 名');
+    const cost = m.free ? L('무료', 'Free', '無料', '免费') : per10kCompact(m.pavg);
+    metric = `${score} · ${cost}`;
   } else if (kind === 'value') {
-    metric = shortCost(m);
-    metricSub = L(`1만 자 · 종합 ${m.ii ?? '—'}점`, `per 10k chars · ${m.ii ?? '—'} pts`);
-  } else if (kind === 'free') {
-    metric = L('무료', 'Free');
-    metricSub = ctxText(m.ctx);
+    metric = m.free ? L('무료', 'Free', '無料', '免费') : per10kCompact(m.pavg);
+  } else {
+    metric = L('무료', 'Free', '無料', '免费');
   }
   return `
     <button class="top-box" type="button" data-box="${kind}" data-open-model="${esc(m.id)}">
-      <span class="top-label">${esc(label)}</span>
+      <span class="top-box-head"><span class="top-label">${esc(label)}</span>${kind === 'overall' ? `<span class="top-provider">${esc(m.p)}</span>` : ''}</span>
       <span class="top-name">${esc(dispName(m))}</span>
-      <span class="top-provider">${esc(m.p)}</span>
-      <span class="top-metric">${esc(metric)}<br><span class="top-metric-sub">${esc(metricSub)}</span></span>
+      <span class="top-metric">${esc(metric)}</span>
     </button>`;
 }
 
@@ -576,48 +816,60 @@ function renderTop3() {
   if (!feed) return;
   const t = feed.meta.top || {};
   el.top3.innerHTML = [
-    topBoxHtml('overall', t.overall, L('성능 1등', 'Best overall')),
-    topBoxHtml('value', t.value, L('가성비 1등', 'Best value')),
-    topBoxHtml('free', t.free, L('무료 1등', 'Best free')),
+    topBoxHtml('overall', t.overall, L('성능 1등', 'Best overall', '総合1位', '综合第一')),
+    topBoxHtml('value', t.value, L('가성비 1등', 'Best value', 'コスパ1位', '性价比第一')),
+    topBoxHtml('free', t.free, L('무료 1등', 'Best free', '無料1位', '免费第一')),
   ].join('');
 }
 
 function renderRankChips() {
   const labels = {
-    all: L('전체', 'All'), writing: L('글쓰기', 'Writing'), coding: L('코딩', 'Coding'),
-    value: L('가성비', 'Best Value'), free: L('공짜', 'Free'),
+    all: L('전체', 'All', 'すべて', '全部'),
+    writing: L('글쓰기', 'Writing', '文章作成', '写作'),
+    coding: L('코딩', 'Coding', 'コーディング', '编程'),
+    value: L('가성비', 'Best Value', 'コスパ', '性价比'),
+    free: L('공짜', 'Free', '無料', '免费'),
   };
   el.rankChips.innerHTML = RANK_CHIPS.map((key) => {
     const on = key === state.rankChip;
     return `<button class="chip${on ? ' is-on' : ''}" type="button" role="tab" data-rank-chip="${key}" aria-selected="${on ? 'true' : 'false'}">${esc(labels[key])}</button>`;
   }).join('');
   const notes = {
-    all: L('종합 점수 = Artificial Analysis 지능 지수 (100점 만점)', 'Overall = Artificial Analysis intelligence index (out of 100)'),
-    writing: L('글쓰기 = Artificial Analysis 다국어 지수 (100점 만점)', 'Writing = Artificial Analysis multilingual index (out of 100)'),
-    coding: L('코딩 = Design Arena 코딩 아레나 순위 · 승률', 'Coding = Design Arena coding arena rank & win rate'),
-    value: L('가성비 = 종합 30점 이상 모델의 점수 ÷ 가격 (자체 계산)', 'Best value = score ÷ price for models scoring 30+ (our own calculation)'),
-    free: L('공짜 = 입력·출력 $0, 요청당 과금 없는 모델', 'Free = $0 in/out with no per-request fee'),
+    all: L('종합 점수 = Artificial Analysis 지능 지수 (100점 만점)', 'Overall = Artificial Analysis intelligence index (out of 100)', '総合スコア = Artificial Analysis 知能指数（100点満点）', '综合评分 = Artificial Analysis 智能指数（满分 100）'),
+    writing: L('글쓰기 = Artificial Analysis 다국어 지수 (100점 만점)', 'Writing = Artificial Analysis multilingual index (out of 100)', '文章作成 = Artificial Analysis 多言語指数（100点満点）', '写作 = Artificial Analysis 多语言指数（满分 100）'),
+    coding: L('코딩 = Design Arena 코딩 아레나 순위 · 승률', 'Coding = Design Arena coding arena rank & win rate', 'コーディング = Design Arena コーディングアリーナ順位・勝率', '编程 = Design Arena 编程竞技场排名与胜率'),
+    value: L('가성비 = 종합 30점 이상 모델의 점수 ÷ 가격 (자체 계산)', 'Best value = score ÷ price for models scoring 30+ (our own calculation)', 'コスパ = 総合30点以上のモデルのスコア ÷ 価格（独自計算）', '性价比 = 综合 30 分以上模型的分数 ÷ 价格（自行计算）'),
+    free: L('공짜 = 입력·출력 $0, 요청당 과금 없는 모델', 'Free = $0 in/out with no per-request fee', '無料 = 入力・出力 $0、リクエスト課金なしのモデル', '免费 = 输入输出 $0、无按次收费的模型'),
   };
   el.rankMetricNote.textContent = notes[state.rankChip];
 }
 
 function metricFor(m, chip) {
-  if (chip === 'all') return { score: m.ii != null ? L(`${m.ii}점`, `${m.ii} pts`) : '—', sub: L('종합', 'overall') };
-  if (chip === 'writing') return { score: m.ml != null ? L(`${m.ml}점`, `${m.ml} pts`) : '—', sub: L('글쓰기', 'writing') };
+  if (chip === 'all') return { score: m.ii != null ? scoreText(m.ii) : '—', sub: L('종합', 'overall', '総合', '综合') };
+  if (chip === 'writing') return { score: m.ml != null ? scoreText(m.ml) : '—', sub: L('글쓰기', 'writing', '文章作成', '写作') };
   if (chip === 'coding') {
     const da = m.da && m.da.codecategories;
     if (!da) return { score: '—', sub: '' };
     const [, rank, win] = da;
     return {
-      score: rank != null ? L(`${rank}위`, `#${rank}`) : `Elo ${da[0]}`,
-      sub: win != null ? L(`승률 ${win}%`, `${win}% win`) : `Elo ${da[0]}`,
+      score: rank != null ? L(`${rank}위`, `#${rank}`, `${rank}位`, `第${rank}名`) : `Elo ${da[0]}`,
+      sub: win != null ? L(`승률 ${win}%`, `${win}% win`, `勝率 ${win}%`, `胜率 ${win}%`) : `Elo ${da[0]}`,
     };
   }
   if (chip === 'value') {
-    return { score: shortCost(m), sub: `1만 자 · ${L(`종합 ${m.ii ?? '—'}점`, `${m.ii ?? '—'} pts`)}` };
+    return {
+      score: shortCost(m),
+      sub: state.lang === 'ko'
+        ? `1만 자 · 종합 ${m.ii ?? '—'}점`
+        : state.lang === 'ja'
+          ? `1万字 · 総合 ${m.ii ?? '—'}点`
+          : state.lang === 'zh'
+            ? `每万字 · 综合 ${m.ii ?? '—'} 分`
+            : `per 10k chars · ${m.ii ?? '—'} pts`,
+    };
   }
   // free
-  return { score: L('무료', 'Free'), sub: m.ii != null ? L(`종합 ${m.ii}점`, `${m.ii} pts`) : ctxText(m.ctx) };
+  return { score: L('무료', 'Free', '無料', '免费'), sub: m.ii != null ? scoreText(m.ii) : ctxText(m.ctx) };
 }
 
 function renderRankList() {
@@ -625,7 +877,7 @@ function renderRankList() {
   const chip = state.rankChip;
   const ids = feed.rankings[chip] || [];
   const shown = ids.slice(0, state.rankLimit);
-  el.rankSub.textContent = L(`${ids.length}개 모델`, `${ids.length} models`);
+  el.rankSub.textContent = L(`${ids.length}개 모델`, `${ids.length} models`, `${ids.length}モデル`, `${ids.length} 个模型`);
   el.rankList.innerHTML = shown.map((id, idx) => {
     const m = modelById.get(id);
     if (!m) return '';
@@ -634,7 +886,7 @@ function renderRankList() {
     const subBits = [esc(m.p), esc(chip === 'free' ? ctxText(m.ctx) : per10kText(m))];
     return `
       <div class="rank-row" role="listitem" data-model-id="${esc(id)}">
-        <button class="rank-open" type="button" data-open-model="${esc(id)}" aria-label="${esc(dispName(m))} ${esc(L('상세 보기', 'details'))}">
+        <button class="rank-open" type="button" data-open-model="${esc(id)}" aria-label="${esc(dispName(m))} ${esc(L('상세 보기', 'details', '詳細を見る', '查看详情'))}">
           <span class="rank-no${idx < 3 ? ' is-top' : ''}">${idx + 1}</span>
           <span class="rank-main">
             <span class="rank-name-line">
@@ -648,24 +900,24 @@ function renderRankList() {
             <span class="rank-score-sub">${esc(mt.sub)}</span>
           </span>
         </button>
-        <button class="rank-cmp${inCmp ? ' is-on' : ''}" type="button" data-rank-cmp="${esc(id)}" aria-pressed="${inCmp ? 'true' : 'false'}" aria-label="${esc(L('비교에 담기', 'Add to compare'))}: ${esc(m.n)}">${inCmp ? '✓' : '+'}</button>
+        <button class="rank-cmp${inCmp ? ' is-on' : ''}" type="button" data-rank-cmp="${esc(id)}" aria-pressed="${inCmp ? 'true' : 'false'}" aria-label="${esc(L('비교에 담기', 'Add to compare', '比較に追加', '加入对比'))}: ${esc(m.n)}">${inCmp ? '✓' : '+'}</button>
       </div>`;
   }).join('');
   const rest = ids.length - shown.length;
   el.rankMore.hidden = rest <= 0;
-  el.rankMore.textContent = L(`더 보기 (${rest})`, `Show more (${rest})`);
-  el.rankNote.textContent = `${L('출처', 'Source')}: OpenRouter · Artificial Analysis · Design Arena · ${L('기준', 'as of')} ${feed.meta.dateKst}`;
+  el.rankMore.textContent = L(`더 보기 (${rest})`, `Show more (${rest})`, `もっと見る (${rest})`, `查看更多 (${rest})`);
+  el.rankNote.textContent = `${L('출처', 'Source', '出典', '来源')}: OpenRouter · Artificial Analysis · Design Arena · ${L('기준', 'as of', '基準', '截至')} ${feed.meta.dateKst}`;
 }
 
 /* ───────────── 렌더: ③ 무료·가격 ───────────── */
 function freeRowHtml(m, { showFreeBadge = true } = {}) {
   const sub = [m.p, ctxText(m.ctx)];
-  if (m.ii != null) sub.push(L(`종합 ${m.ii}점`, `${m.ii} pts`));
+  if (m.ii != null) sub.push(scoreText(m.ii));
   const right = showFreeBadge
-    ? `<span class="free-badge">${esc(L('무료', 'Free'))}</span>`
-    : `<span class="free-price">${esc(shortCost(m))}</span><span class="free-score">${esc(L('글 1만 자', '10k chars'))}</span>`;
+    ? `<span class="free-badge">${esc(L('무료', 'Free', '無料', '免费'))}</span>`
+    : `<span class="free-price">${esc(shortCost(m))}</span><span class="free-score">${esc(L('글 1만 자', '10k chars', '1万字', '每万字'))}</span>`;
   return `
-    <button class="free-row" type="button" data-open-model="${esc(m.id)}" aria-label="${esc(dispName(m))} ${esc(L('상세 보기', 'details'))}">
+    <button class="free-row" type="button" data-open-model="${esc(m.id)}" aria-label="${esc(dispName(m))} ${esc(L('상세 보기', 'details', '詳細を見る', '查看详情'))}">
       <span class="free-main">
         <span class="free-name-line"><span class="free-name">${esc(dispName(m))}</span>${m.new ? '<span class="new-pill">NEW</span>' : ''}</span>
         <span class="free-sub">${sub.map(esc).join(' · ')}</span>
@@ -703,19 +955,19 @@ function renderFreeSearch() {
   }
   const res = searchModels(q);
   el.searchBlock.hidden = false;
-  el.searchSub.textContent = L(`${res.length}개`, `${res.length} found`);
+  el.searchSub.textContent = L(`${res.length}개`, `${res.length} found`, `${res.length}件`, `${res.length} 个`);
   const top = res.slice(0, 40);
   el.searchList.innerHTML = top.length
     ? top.map((m) => freeRowHtml(m, { showFreeBadge: m.free })).join('')
-    : `<div class="change-empty">${esc(L('검색 결과가 없어요. 다른 이름으로 찾아보세요.', 'No matches — try another name.'))}</div>`;
+    : `<div class="change-empty">${esc(L('검색 결과가 없어요. 다른 이름으로 찾아보세요.', 'No matches — try another name.', '検索結果がありません。別の名前で探してみてください。', '没有搜索结果，换个名称试试。'))}</div>`;
 }
 
 function renderFreeList() {
   if (!feed) return;
   const ids = feed.rankings.free || [];
-  el.freeSub.textContent = L(`${ids.length}개 · 입력·출력 $0, 요청당 과금 없음`, `${ids.length} models · $0 in/out, no per-request fee`);
+  el.freeSub.textContent = L(`${ids.length}개 · 입력·출력 $0, 요청당 과금 없음`, `${ids.length} models · $0 in/out, no per-request fee`, `${ids.length}モデル · 入力・出力 $0、リクエスト課金なし`, `${ids.length} 个 · 输入输出 $0，无按次收费`);
   el.freeList.innerHTML = ids.map((id) => { const m = modelById.get(id); return m ? freeRowHtml(m) : ''; }).join('');
-  el.freeNote.textContent = L('무료 모델은 OpenRouter 가격표 기준(입력·출력 0, 요청당 과금 없음)이에요. 한도·조건은 공식 사이트에서 확인하세요.', 'Free = OpenRouter price list shows $0 in and out with no per-request fee. Check the official site for limits and terms.');
+  el.freeNote.textContent = L('무료 모델은 OpenRouter 가격표 기준(입력·출력 0, 요청당 과금 없음)이에요. 한도·조건은 공식 사이트에서 확인하세요.', 'Free = OpenRouter price list shows $0 in and out with no per-request fee. Check the official site for limits and terms.', '無料モデルは OpenRouter の価格表基準（入力・出力 0、リクエスト課金なし）です。上限・条件は公式サイトでご確認ください。', '免费模型以 OpenRouter 价格表为准（输入输出 0，无按次收费）。额度和条件请以官方网站为准。');
 }
 
 function renderNewList() {
@@ -724,47 +976,55 @@ function renderNewList() {
   const basis = feed.changes?.basis;
   const added = (feed.changes?.addedSincePrev || []).length;
   el.newSub.textContent = basis === 'created'
-    ? L(`최근 7일 출시 · ${ids.length}개`, `Launched in last 7 days · ${ids.length}`)
-    : L(`최근 7일 ${ids.length}개${added ? ` · 직전 수집 이후 +${added}` : ''}`, `Last 7 days: ${ids.length}${added ? ` · +${added} since last update` : ''}`);
+    ? L(`최근 7일 출시 · ${ids.length}개`, `Launched in last 7 days · ${ids.length}`, `直近7日に登場 · ${ids.length}件`, `最近 7 天上线 · ${ids.length} 个`)
+    : L(`최근 7일 ${ids.length}개${added ? ` · 직전 수집 이후 +${added}` : ''}`, `Last 7 days: ${ids.length}${added ? ` · +${added} since last update` : ''}`, `直近7日 ${ids.length}件${added ? ` · 前回収集以降 +${added}` : ''}`, `最近 7 天 ${ids.length} 个${added ? ` · 上次采集后 +${added}` : ''}`);
   const models = ids.map((id) => modelById.get(id)).filter(Boolean);
   el.newList.innerHTML = models.length
     ? models.map((m) => freeRowHtml(m, { showFreeBadge: m.free })).join('')
-    : `<div class="change-empty">${esc(L('새로 추가된 모델이 없어요.', 'No new models yet.'))}</div>`;
-  el.newNote.textContent = L('신모델 = OpenRouter created 타임스탬프 최근 7일 + 직전 스냅샷 대비 추가분. 가격은 글 1만 자 어림값이에요.', 'New = OpenRouter created timestamp within 7 days, plus models added since the last snapshot. Prices are an estimate per 10k characters.');
+    : `<div class="change-empty">${esc(L('새로 추가된 모델이 없어요.', 'No new models yet.', '新しく追加されたモデルはありません。', '暂时没有新上线的模型。'))}</div>`;
+  el.newNote.textContent = L('신모델 = OpenRouter created 타임스탬프 최근 7일 + 직전 스냅샷 대비 추가분. 가격은 글 1만 자 어림값이에요.', 'New = OpenRouter created timestamp within 7 days, plus models added since the last snapshot. Prices are an estimate per 10k characters.', '新モデル = OpenRouter の created タイムスタンプが直近7日 + 前回スナップショットからの追加分。価格は1万字あたりの概算です。', '新模型 = OpenRouter created 时间在最近 7 天内，加上上次快照后的新增。价格为每万字的估算值。');
+}
+
+function fxLineText() {
+  const fx = feed?.meta?.fx;
+  if (!fx) return '';
+  if (state.lang === 'ko') return `환율 1 USD = ${fmtInt(fx.usdKrw)}원 (${fx.date} 기준, ECB) · 글 1만 자 ≈ ${fmtInt(TOK_PER_10K_CHARS.ko)}토큰 · 장편소설 1권 ≈ 10만 토큰 어림`;
+  if (state.lang === 'en') return `FX 1 USD = ₩${fmtInt(fx.usdKrw)} (${fx.date}, ECB) · 10k chars ≈ ${fmtInt(TOK_PER_10K_CHARS.en)} tokens · 1 novel ≈ 100k tokens (approx.)`;
+  if (state.lang === 'ja') return `為替 1 USD = ₩${fmtInt(fx.usdKrw)}（${fx.date}、ECB）· 1万字 ≈ ${fmtInt(TOK_PER_10K_CHARS.ja)}トークン · 長編小説1冊 ≈ 10万トークン（概算）· 価格は USD 表示`;
+  return `汇率 1 USD = ₩${fmtInt(fx.usdKrw)}（${fx.date}，ECB）· 1万字 ≈ ${fmtInt(TOK_PER_10K_CHARS.zh)} 词元 · 长篇小说 1 本 ≈ 10 万词元（估算）· 价格以 USD 显示`;
 }
 
 function renderDropList() {
   if (!feed) return;
   const drops = feed.changes?.priceDrops || [];
   const basis = feed.changes?.basis;
-  el.dropSub.textContent = L(`${drops.length}건`, `${drops.length} found`);
+  el.dropSub.textContent = L(`${drops.length}건`, `${drops.length} found`, `${drops.length}件`, `${drops.length} 条`);
   if (!drops.length) {
     el.dropList.innerHTML = `<div class="change-empty">${esc(basis === 'created'
-      ? L('첫 가격 스냅샷을 저장했어요. 다음 수집부터 가격 변동을 알려 드려요.', 'First price snapshot saved — price moves will show from the next update.')
-      : L('직전 수집과 비교해 내려간 가격은 없어요.', 'No price drops since the last update.'))}</div>`;
+      ? L('첫 가격 스냅샷을 저장했어요. 다음 수집부터 가격 변동을 알려 드려요.', 'First price snapshot saved — price moves will show from the next update.', '最初の価格スナップショットを保存しました。次の収集から価格の変動をお知らせします。', '已保存第一份价格快照。从下次采集起会提示价格变动。')
+      : L('직전 수집과 비교해 내려간 가격은 없어요.', 'No price drops since the last update.', '前回の収集と比べて下がった価格はありません。', '与上次采集相比没有降价。'))}</div>`;
   } else {
     el.dropList.innerHTML = drops.map((d) => {
       const m = modelById.get(d.id);
       if (!m) return '';
       const before = costPer10k((d.from[0] + d.from[1]) / 2);
       const after = costPer10k((d.to[0] + d.to[1]) / 2);
+      const priceLine = state.lang === 'ko'
+        ? `글 1만 자 ${before} → ${after}`
+        : `${before} → ${after} / ${state.lang === 'en' ? '10k chars' : '1万字'}`;
       return `
         <button class="free-row" type="button" data-open-model="${esc(m.id)}">
           <span class="free-main">
             <span class="free-name-line"><span class="free-name">${esc(dispName(m))}</span></span>
-            <span class="free-sub">${esc(state.lang === 'ko' ? `글 1만 자 ${before} → ${after}` : `${before} → ${after} / 10k chars`)}</span>
+            <span class="free-sub">${esc(priceLine)}</span>
           </span>
           <span class="free-right"><span class="free-badge">↓ ${Math.abs(d.pct)}%</span></span>
         </button>`;
     }).join('');
   }
-  el.dropNote.textContent = L('직전 수집 스냅샷과 비교해 1% 이상 내린 모델만 표시해요.', 'Shows models down 1% or more versus the previous snapshot.');
-  const disc = feed.meta.disclaimer ? (state.lang === 'ko' ? feed.meta.disclaimer.ko : feed.meta.disclaimer.en) : '';
-  const fx = feed.meta.fx;
-  const fxLine = fx ? (state.lang === 'ko'
-    ? `환율 1 USD = ${fmtInt(fx.usdKrw)}원 (${fx.date} 기준, ECB) · 글 1만 자 ≈ ${fmtInt(TOK_PER_10K_CHARS.ko)}토큰 · 장편소설 1권 ≈ 10만 토큰 어림`
-    : `FX 1 USD = ₩${fmtInt(fx.usdKrw)} (${fx.date}, ECB) · 10k chars ≈ ${fmtInt(TOK_PER_10K_CHARS.en)} tokens · 1 novel ≈ 100k tokens (approx.)`) : '';
-  el.priceDisclaimer.innerHTML = `<b>${esc(L('참고용 안내', 'Note'))}</b><br>${esc(disc)}<br>${esc(fxLine)}`;
+  el.dropNote.textContent = L('직전 수집 스냅샷과 비교해 1% 이상 내린 모델만 표시해요.', 'Shows models down 1% or more versus the previous snapshot.', '前回の収集スナップショットと比べて1%以上下がったモデルだけを表示します。', '只显示比上次采集快照下降 1% 以上的模型。');
+  const disc = metaText(feed.meta.disclaimer);
+  el.priceDisclaimer.innerHTML = `<b>${esc(L('참고용 안내', 'Note', '参考情報', '温馨提示'))}</b><br>${esc(disc)}<br>${esc(fxLineText())}`;
 }
 
 /* ───────────── 렌더: ④ 저장함 ───────────── */
@@ -787,18 +1047,18 @@ function updateSavedDot() {
 
 function renderFooter() {
   if (!feed) return;
-  const a = feed.meta.attribution ? (state.lang === 'ko' ? feed.meta.attribution.ko : feed.meta.attribution.en) : '';
-  const d = feed.meta.disclaimer ? (state.lang === 'ko' ? feed.meta.disclaimer.ko : feed.meta.disclaimer.en) : '';
+  const a = metaText(feed.meta.attribution);
+  const d = metaText(feed.meta.disclaimer);
   el.footer.innerHTML = `
-    <p><b>${esc(L('출처', 'Sources'))}</b> · ${esc(a)} (${esc(L('기준', 'as of'))} ${esc(feed.meta.dateKst)})</p>
+    <p><b>${esc(L('출처', 'Sources', '出典', '来源'))}</b> · ${esc(a)} (${esc(L('기준', 'as of', '基準', '截至'))} ${esc(feed.meta.dateKst)})</p>
     <p>${esc(d)}</p>
-    <p>${esc(L('오늘의AI (OneulAI) v0.1 — 로그인 없이 10초, 오늘 쓸 AI 1개와 무료·최저가 변화.', 'OneulAI v0.1 — a 10-second daily AI snapshot. No login needed.'))}</p>`;
+    <p>${esc(L('오늘의AI (OneulAI) v0.2 — 로그인 없이 10초, 오늘 쓸 AI 1개와 무료·최저가 변화.', 'OneulAI v0.2 — a 10-second daily AI snapshot. No login needed.', 'OneulAI v0.2 — ログイン不要・10秒で今日使うAIと無料・最安値の変化を。', 'OneulAI v0.2 — 无需登录，10 秒了解今天该用的 AI 与免费·最低价变化。'))}</p>`;
 }
 
 function renderCompareBar() {
   const show = state.compare.length >= 2 && !state.openSheet;
   el.compareBar.hidden = !show;
-  if (show) el.compareOpen.textContent = L(`비교하기 (${state.compare.length})`, `Compare (${state.compare.length})`);
+  if (show) el.compareOpen.textContent = L(`비교하기 (${state.compare.length})`, `Compare (${state.compare.length})`, `比較する (${state.compare.length})`, `对比 (${state.compare.length})`);
 }
 
 /* ───────────── 탭 ───────────── */
@@ -853,11 +1113,11 @@ async function copyWithFeedback(text, btn, okMsg) {
     if (btn) {
       const prev = btn.textContent;
       btn.classList.add('is-done');
-      if (btn.id === 'pickCopyBtn') btn.textContent = L('복사됨 ✓', 'Copied ✓');
+      if (btn.id === 'pickCopyBtn') btn.textContent = L('복사됨 ✓', 'Copied ✓', 'コピー済み ✓', '已复制 ✓');
       setTimeout(() => { btn.classList.remove('is-done'); if (btn.id === 'pickCopyBtn') btn.textContent = prev; }, 1600);
     }
   } else {
-    toast(L('복사하지 못했어요', "Couldn't copy"));
+    toast(L('복사하지 못했어요', "Couldn't copy", 'コピーできませんでした', '复制失败'));
   }
   return ok;
 }
@@ -865,16 +1125,16 @@ async function copyWithFeedback(text, btn, okMsg) {
 /* ───────────── 저장 · 비교 ───────────── */
 function toggleSavedModel(id) {
   const i = state.saved.models.indexOf(id);
-  if (i >= 0) { state.saved.models.splice(i, 1); toast(L('저장을 풀었어요', 'Removed from saved')); }
-  else { state.saved.models.push(id); toast(L('모델을 저장했어요', 'Model saved')); }
+  if (i >= 0) { state.saved.models.splice(i, 1); toast(L('저장을 풀었어요', 'Removed from saved', '保存を解除しました', '已取消收藏')); }
+  else { state.saved.models.push(id); toast(L('모델을 저장했어요', 'Model saved', 'モデルを保存しました', '已收藏模型')); }
   lsSet(LS.saved, state.saved);
   render();
   if (state.openSheet === 'modelSheet') renderModelSheet();
 }
 function toggleSavedIssue(id) {
   const i = state.saved.issues.indexOf(id);
-  if (i >= 0) { state.saved.issues.splice(i, 1); toast(L('저장을 풀었어요', 'Removed from saved')); }
-  else { state.saved.issues.push(id); toast(L('이슈를 저장했어요', 'Issue saved')); }
+  if (i >= 0) { state.saved.issues.splice(i, 1); toast(L('저장을 풀었어요', 'Removed from saved', '保存を解除しました', '已取消收藏')); }
+  else { state.saved.issues.push(id); toast(L('이슈를 저장했어요', 'Issue saved', 'トピックを保存しました', '已收藏热点')); }
   lsSet(LS.saved, state.saved);
   renderIssues();
   renderSaved();
@@ -884,7 +1144,7 @@ function toggleCompare(id) {
   const i = state.compare.indexOf(id);
   if (i >= 0) state.compare.splice(i, 1);
   else {
-    if (state.compare.length >= 3) { toast(L('한 번에 3개까지 비교할 수 있어요', 'You can compare up to 3 models')); return; }
+    if (state.compare.length >= 3) { toast(L('한 번에 3개까지 비교할 수 있어요', 'You can compare up to 3 models', '一度に比較できるのは3つまでです', '一次最多可对比 3 个模型')); return; }
     state.compare.push(id);
   }
   renderRankList();
@@ -904,29 +1164,30 @@ function renderModelSheet() {
   const inCmp = state.compare.includes(m.id);
   el.modelSheetTitle.textContent = dispName(m);
   const scoreRows = [
-    [L('종합 점수 (지능 지수)', 'Overall (intelligence)'), m.ii],
-    [L('다국어 · 글쓰기 지수', 'Multilingual (writing)'), m.ml],
-    [L('전략 · 운영 (추론) 지수', 'Strategy & ops (reasoning)'), m.so],
-    [L('코딩 에이전트 지수', 'Coding agent'), m.ca],
-    [L('사이버 보안 지수', 'Cyber'), m.cy],
-    [L('법률 지수', 'Legal'), m.law],
-    [L('의료 지수', 'Healthcare'), m.med],
-    [L('공학 지수', 'Engineering'), m.eng],
-    [L('경제 · 회계 지수', 'Economics'), m.eco],
-    [L('재무 · 회계 지수', 'Finance'), m.fin],
-    [L('개방성 지수', 'Openness'), m.op],
+    [L('종합 점수 (지능 지수)', 'Overall (intelligence)', '総合スコア（知能指数）', '综合评分（智能指数）'), m.ii],
+    [L('다국어 · 글쓰기 지수', 'Multilingual (writing)', '多言語・文章作成指数', '多语言·写作指数'), m.ml],
+    [L('전략 · 운영 (추론) 지수', 'Strategy & ops (reasoning)', '戦略・運営（推論）指数', '策略·运营（推理）指数'), m.so],
+    [L('코딩 에이전트 지수', 'Coding agent', 'コーディングエージェント指数', '编程智能体指数'), m.ca],
+    [L('사이버 보안 지수', 'Cyber', 'サイバーセキュリティ指数', '网络安全指数'), m.cy],
+    [L('법률 지수', 'Legal', '法務指数', '法律指数'), m.law],
+    [L('의료 지수', 'Healthcare', '医療指数', '医疗指数'), m.med],
+    [L('공학 지수', 'Engineering', '工学指数', '工程指数'), m.eng],
+    [L('경제 · 회계 지수', 'Economics', '経済・会計指数', '经济·会计指数'), m.eco],
+    [L('재무 · 회계 지수', 'Finance', '財務・会計指数', '金融·会计指数'), m.fin],
+    [L('개방성 지수', 'Openness', '開放性指数', '开放度指数'), m.op],
   ].filter(([, v]) => v != null).map(([k, v]) => specRow(k, String(v))).join('');
   const daRows = [];
-  const daNames = { codecategories: L('코딩', 'Coding'), website: L('웹사이트 제작', 'Website'), gamedev: L('게임 개발', 'Game dev') };
+  const daNames = {
+    codecategories: L('코딩', 'Coding', 'コーディング', '编程'),
+    website: L('웹사이트 제작', 'Website', 'ウェブサイト制作', '网站制作'),
+    gamedev: L('게임 개발', 'Game dev', 'ゲーム開発', '游戏开发'),
+  };
   for (const k of ['codecategories', 'website', 'gamedev']) {
     const d = m.da && m.da[k];
     if (!d) continue;
-    daRows.push(specRow(`Design Arena · ${daNames[k]}`, `Elo ${d[0]}${d[1] != null ? ` · ${d[1]}${L('위', '')}` : ''}${d[2] != null ? ` · ${L('승률', 'win')} ${d[2]}%` : ''}`));
+    daRows.push(specRow(`Design Arena · ${daNames[k]}`, `Elo ${d[0]}${d[1] != null ? ` · ${L(`${d[1]}위`, `#${d[1]}`, `${d[1]}位`, `第${d[1]}名`)}` : ''}${d[2] != null ? ` · ${L('승률', 'win', '勝率', '胜率')} ${d[2]}%` : ''}`));
   }
-  const fx = feed.meta.fx;
-  const fxNote = fx ? (state.lang === 'ko'
-    ? `환율 1 USD = ${fmtInt(fx.usdKrw)}원 (${fx.date}, ECB) · 글 1만 자 ≈ ${fmtInt(TOK_PER_10K_CHARS.ko)}토큰 어림`
-    : `FX 1 USD = ₩${fmtInt(fx.usdKrw)} (${fx.date}, ECB) · 10k chars ≈ ${fmtInt(TOK_PER_10K_CHARS.en)} tokens (approx.)`) : '';
+  const fxNote = fxLineText();
   el.modelSheetBody.innerHTML = `
     <div class="ms-hero">
       <span class="ms-provider">${esc(m.p)}${m.new ? ' · <span class="new-pill">NEW</span>' : ''}</span>
@@ -934,49 +1195,49 @@ function renderModelSheet() {
       ${m.d ? `<p class="ms-desc">${esc(m.d)}</p>` : ''}
     </div>
     <div class="ms-big">
-      <div class="ms-big-item"><div class="ms-big-k">${esc(L('종합 점수', 'Overall'))}</div><div class="ms-big-v">${m.ii != null ? L(`${m.ii}점`, `${m.ii} pts`) : '—'}</div></div>
-      <div class="ms-big-item"><div class="ms-big-k">${esc(L('글 1만 자', 'Per 10k chars'))}</div><div class="ms-big-v">${esc(m.free ? L('무료', 'Free') : costPer10k(m.pavg))}</div></div>
-      <div class="ms-big-item"><div class="ms-big-k">${esc(L('한 번에 읽기', 'Context'))}</div><div class="ms-big-v">${esc(ctxText(m.ctx))}</div></div>
+      <div class="ms-big-item"><div class="ms-big-k">${esc(L('종합 점수', 'Overall', '総合スコア', '综合评分'))}</div><div class="ms-big-v">${m.ii != null ? esc(scoreText(m.ii)) : '—'}</div></div>
+      <div class="ms-big-item"><div class="ms-big-k">${esc(L('글 1만 자', 'Per 10k chars', '1万字あたり', '每万字'))}</div><div class="ms-big-v">${esc(m.free ? L('무료', 'Free', '無料', '免费') : costPer10k(m.pavg))}</div></div>
+      <div class="ms-big-item"><div class="ms-big-k">${esc(L('한 번에 읽기', 'Context', '一度に読める量', '一次可读'))}</div><div class="ms-big-v">${esc(ctxText(m.ctx))}</div></div>
     </div>
     <div class="ms-actions">
-      <a class="btn-primary" href="${esc(m.url)}" target="_blank" rel="noopener noreferrer">${esc(L('공식 페이지에서 쓰기', 'Open & use'))}</a>
-      <button class="btn-ghost${saved ? ' is-on' : ''}" type="button" data-save-model="${esc(m.id)}" aria-pressed="${saved ? 'true' : 'false'}">${esc(saved ? L('저장됨', 'Saved') : L('저장', 'Save'))}</button>
-      <button class="btn-ghost${inCmp ? ' is-on' : ''}" type="button" data-cmp-model="${esc(m.id)}" aria-pressed="${inCmp ? 'true' : 'false'}">${esc(inCmp ? L('비교 뺌', 'Remove') : L('비교 담기', 'Compare'))}</button>
+      <a class="btn-primary" href="${esc(m.url)}" target="_blank" rel="noopener noreferrer">${esc(L('공식 페이지에서 쓰기', 'Open & use', '公式ページで使う', '前往官方页面使用'))}</a>
+      <button class="btn-ghost${saved ? ' is-on' : ''}" type="button" data-save-model="${esc(m.id)}" aria-pressed="${saved ? 'true' : 'false'}">${esc(saved ? L('저장됨', 'Saved', '保存済み', '已收藏') : L('저장', 'Save', '保存', '收藏'))}</button>
+      <button class="btn-ghost${inCmp ? ' is-on' : ''}" type="button" data-cmp-model="${esc(m.id)}" aria-pressed="${inCmp ? 'true' : 'false'}">${esc(inCmp ? L('비교 뺌', 'Remove', '比較から削除', '移出对比') : L('비교 담기', 'Compare', '比較に追加', '加入对比'))}</button>
     </div>
     <div class="ms-section">
-      <h4 class="ms-h">${esc(L('쉬운 가격 안내', 'Price in plain words'))}</h4>
+      <h4 class="ms-h">${esc(L('쉬운 가격 안내', 'Price in plain words', 'やさしい料金の説明', '白话价格说明'))}</h4>
       <table class="spec-table">
-        ${specRow(L('질문할 때 (글 1만 자)', 'Prompt (10k chars)'), per10kSide(m.pin))}
-        ${specRow(L('답변받을 때 (글 1만 자)', 'Answer (10k chars)'), per10kSide(m.pout))}
+        ${specRow(L('질문할 때 (글 1만 자)', 'Prompt (10k chars)', '質問するとき（1万字）', '提问时（每万字）'), per10kSide(m.pin))}
+        ${specRow(L('답변받을 때 (글 1만 자)', 'Answer (10k chars)', '回答を受けるとき（1万字）', '收到回答时（每万字）'), per10kSide(m.pout))}
       </table>
     </div>
     <div class="ms-section">
-      <h4 class="ms-h">${esc(L('상세 스펙', 'Full specs'))}</h4>
+      <h4 class="ms-h">${esc(L('상세 스펙', 'Full specs', '詳細スペック', '详细规格'))}</h4>
       <table class="spec-table">
-        ${specRow(L('입력 가격 ($/1M 토큰)', 'Input ($/1M tokens)'), fmtUsdPerM(m.pin))}
-        ${specRow(L('출력 가격 ($/1M 토큰)', 'Output ($/1M tokens)'), fmtUsdPerM(m.pout))}
-        ${specRow(L('평균 가격 ($/1M 토큰)', 'Blended ($/1M tokens)'), fmtUsdPerM(m.pavg))}
-        ${specRow(L('컨텍스트 (토큰)', 'Context (tokens)'), fmtInt(m.ctx))}
-        ${specRow(L('출시일', 'Released'), m.createdDate || '—')}
-        ${specRow(L('입력 형식', 'Input types'), (m.inMod || []).join(', ') || '—')}
-        ${specRow(L('출력 형식', 'Output types'), (m.outMod || []).join(', ') || '—')}
-        ${specRow(L('오픈 가중치', 'Open weights'), m.open ? L('예', 'Yes') : L('아니요', 'No'))}
-        ${specRow(L('모델 ID', 'Model ID'), m.id)}
+        ${specRow(L('입력 가격 ($/1M 토큰)', 'Input ($/1M tokens)', '入力価格（$/1M トークン）', '输入价格（$/1M 词元）'), fmtUsdPerM(m.pin))}
+        ${specRow(L('출력 가격 ($/1M 토큰)', 'Output ($/1M tokens)', '出力価格（$/1M トークン）', '输出价格（$/1M 词元）'), fmtUsdPerM(m.pout))}
+        ${specRow(L('평균 가격 ($/1M 토큰)', 'Blended ($/1M tokens)', '平均価格（$/1M トークン）', '平均价格（$/1M 词元）'), fmtUsdPerM(m.pavg))}
+        ${specRow(L('컨텍스트 (토큰)', 'Context (tokens)', 'コンテキスト（トークン）', '上下文（词元）'), fmtInt(m.ctx))}
+        ${specRow(L('출시일', 'Released', 'リリース日', '发布日期'), m.createdDate || '—')}
+        ${specRow(L('입력 형식', 'Input types', '入力形式', '输入类型'), (m.inMod || []).join(', ') || '—')}
+        ${specRow(L('출력 형식', 'Output types', '出力形式', '输出类型'), (m.outMod || []).join(', ') || '—')}
+        ${specRow(L('오픈 가중치', 'Open weights', 'オープンウェイト', '开放权重'), m.open ? L('예', 'Yes', 'はい', '是') : L('아니요', 'No', 'いいえ', '否'))}
+        ${specRow(L('모델 ID', 'Model ID', 'モデルID', '模型 ID'), m.id)}
       </table>
     </div>
     ${(scoreRows || daRows) ? `<div class="ms-section">
-      <h4 class="ms-h">${esc(L('벤치마크 (출처: Artificial Analysis · Design Arena)', 'Benchmarks (Artificial Analysis · Design Arena)'))}</h4>
+      <h4 class="ms-h">${esc(L('벤치마크 (출처: Artificial Analysis · Design Arena)', 'Benchmarks (Artificial Analysis · Design Arena)', 'ベンチマーク（出典: Artificial Analysis · Design Arena）', '基准测试（来源：Artificial Analysis · Design Arena）'))}</h4>
       <table class="spec-table">${scoreRows}${daRows}</table>
     </div>` : ''}
-    ${m.v != null ? `<p class="cmp-note">${esc(L('가성비 점수 = 지능 지수 ÷ 평균 $/1M (자체 계산): ', 'Value score = intelligence ÷ blended $/1M (our own calculation): '))}${m.v}</p>` : ''}
-    <p class="cmp-note">${esc(fxNote)}<br>${esc(L('출처: OpenRouter 공개 API · Artificial Analysis · Design Arena · 기준 ', 'Sources: OpenRouter public API · Artificial Analysis · Design Arena · as of '))}${esc(feed.meta.dateKst)}</p>`;
+    ${m.v != null ? `<p class="cmp-note">${esc(L('가성비 점수 = 지능 지수 ÷ 평균 $/1M (자체 계산): ', 'Value score = intelligence ÷ blended $/1M (our own calculation): ', 'コスパスコア = 知能指数 ÷ 平均 $/1M（独自計算）: ', '性价比得分 = 智能指数 ÷ 平均 $/1M（自行计算）：'))}${m.v}</p>` : ''}
+    <p class="cmp-note">${esc(fxNote)}<br>${esc(L('출처: OpenRouter 공개 API · Artificial Analysis · Design Arena · 기준 ', 'Sources: OpenRouter public API · Artificial Analysis · Design Arena · as of ', '出典: OpenRouter 公開 API · Artificial Analysis · Design Arena · 基準 ', '来源：OpenRouter 公开 API · Artificial Analysis · Design Arena · 截至 '))}${esc(feed.meta.dateKst)}</p>`;
 }
 
 function renderCompareSheet() {
   const models = state.compare.map((id) => modelById.get(id)).filter(Boolean);
-  el.compareTitle.textContent = L(`모델 비교 (${models.length})`, `Compare models (${models.length})`);
+  el.compareTitle.textContent = L(`모델 비교 (${models.length})`, `Compare models (${models.length})`, `モデル比較 (${models.length})`, `模型对比 (${models.length})`);
   if (models.length < 2) {
-    el.compareSheetBody.innerHTML = `<div class="change-empty">${esc(L('순위에서 ⊕ 를 눌러 2개 이상 고르면 비교할 수 있어요.', 'Tap ⊕ on 2+ models in Rankings to compare them.'))}</div>`;
+    el.compareSheetBody.innerHTML = `<div class="change-empty">${esc(L('순위에서 + 를 눌러 2개 이상 고르면 비교할 수 있어요.', 'Tap + on 2+ models in Rankings to compare them.', 'ランキングで + を押して2つ以上選ぶと比較できます。', '在排名中点击 + 选中 2 个以上即可对比。'))}</div>`;
     return;
   }
   const row = (label, fn) => `<tr><td>${esc(label)}</td>${models.map((m) => `<td>${esc(fn(m))}</td>`).join('')}</tr>`;
@@ -986,32 +1247,54 @@ function renderCompareSheet() {
       <table class="cmp-table">
         <thead><tr><th></th>${models.map((m) => `<th><div class="cmp-name">${esc(dispName(m))}</div><div class="free-score">${esc(m.p)}</div></th>`).join('')}</tr></thead>
         <tbody>
-          ${row(L('종합 점수', 'Overall'), (m) => m.ii != null ? L(`${m.ii}점`, `${m.ii} pts`) : '—')}
-          ${row(L('글쓰기', 'Writing'), (m) => m.ml != null ? L(`${m.ml}점`, `${m.ml} pts`) : '—')}
-          ${row(L('코딩 순위', 'Coding rank'), (m) => m.da?.codecategories?.[1] != null ? L(`${m.da.codecategories[1]}위`, `#${m.da.codecategories[1]}`) : '—')}
-          ${row(L('글 1만 자', 'Per 10k chars'), (m) => m.free ? L('무료', 'Free') : costPer10k(m.pavg))}
-          ${row(L('한 번에 읽기', 'Context'), (m) => ctxText(m.ctx))}
-          ${row(L('입력 $/1M', 'Input $/1M'), (m) => money(m.pin))}
-          ${row(L('출력 $/1M', 'Output $/1M'), (m) => money(m.pout))}
-          ${row(L('출시일', 'Released'), (m) => m.createdDate || '—')}
+          ${row(L('종합 점수', 'Overall', '総合スコア', '综合评分'), (m) => m.ii != null ? scoreText(m.ii) : '—')}
+          ${row(L('글쓰기', 'Writing', '文章作成', '写作'), (m) => m.ml != null ? scoreText(m.ml) : '—')}
+          ${row(L('코딩 순위', 'Coding rank', 'コーディング順位', '编程排名'), (m) => m.da?.codecategories?.[1] != null ? L(`${m.da.codecategories[1]}위`, `#${m.da.codecategories[1]}`, `${m.da.codecategories[1]}位`, `第${m.da.codecategories[1]}名`) : '—')}
+          ${row(L('글 1만 자', 'Per 10k chars', '1万字あたり', '每万字'), (m) => m.free ? L('무료', 'Free', '無料', '免费') : costPer10k(m.pavg))}
+          ${row(L('한 번에 읽기', 'Context', '一度に読める量', '一次可读'), (m) => ctxText(m.ctx))}
+          ${row(L('입력 $/1M', 'Input $/1M', '入力 $/1M', '输入 $/1M'), (m) => money(m.pin))}
+          ${row(L('출력 $/1M', 'Output $/1M', '出力 $/1M', '输出 $/1M'), (m) => money(m.pout))}
+          ${row(L('출시일', 'Released', 'リリース日', '发布日期'), (m) => m.createdDate || '—')}
         </tbody>
       </table>
     </div>
-    <p class="cmp-note">${esc(L('출처: OpenRouter · Artificial Analysis · Design Arena · 기준 ', 'Sources: OpenRouter · Artificial Analysis · Design Arena · as of '))}${esc(feed.meta.dateKst)}</p>`;
+    <p class="cmp-note">${esc(L('출처: OpenRouter · Artificial Analysis · Design Arena · 기준 ', 'Sources: OpenRouter · Artificial Analysis · Design Arena · as of ', '出典: OpenRouter · Artificial Analysis · Design Arena · 基準 ', '来源：OpenRouter · Artificial Analysis · Design Arena · 截至 '))}${esc(feed.meta.dateKst)}</p>`;
 }
 
 function renderPromptSheet() {
   const tip = tipById.get(state.promptTipId) || tipById.get(feed.pick?.tipId);
   if (!tip) return;
-  const title = state.lang === 'ko' ? tip.title.ko : tip.title.en;
-  const desc = state.lang === 'ko' ? tip.desc.ko : tip.desc.en;
-  const prompt = state.lang === 'ko' ? tip.prompt.ko : tip.prompt.en;
+  const title = tipField(tip, 'title');
+  const desc = tipField(tip, 'desc');
+  const prompt = tipField(tip, 'prompt');
   el.promptSheetTitle.textContent = title;
   el.promptSheetBody.innerHTML = `
     <p class="prompt-desc">${esc(desc)}</p>
     <div class="prompt-big" id="promptBigText">${esc(prompt)}</div>
-    <button class="btn-primary" type="button" data-copy-tip="${esc(tip.id)}" style="width:100%">${esc(L('이 프롬프트 복사', 'Copy this prompt'))}</button>
-    <p class="cmp-note">${esc(L('복사한 뒤 [ ] 안의 내용만 바꿔서 AI에 붙여넣으면 돼요.', 'Copy it, replace the part in [ ], and paste it into any AI.'))}</p>`;
+    <button class="btn-primary" type="button" data-copy-tip="${esc(tip.id)}" style="width:100%">${esc(L('이 프롬프트 복사', 'Copy this prompt', 'このプロンプトをコピー', '复制此提示词'))}</button>
+    <p class="cmp-note">${esc(L('복사한 뒤 [ ] 안의 내용만 바꿔서 AI에 붙여넣으면 돼요.', 'Copy it, replace the part in [ ], and paste it into any AI.', 'コピーしたら [ ] の中だけ書き換えてAIに貼り付けてください。', '复制后只替换 [ ] 里的内容，再粘贴到 AI 里就行。'))}</p>`;
+}
+
+function langSheetRows() {
+  return [
+    { code: 'ko', name: '한국어', sub: '오늘의AI' },
+    { code: 'en', name: 'English', sub: 'OneulAI' },
+    { code: 'ja', name: '日本語', sub: 'OneulAI' },
+    { code: 'zh', name: '中文', sub: 'OneulAI' },
+  ];
+}
+
+function renderLangSheet() {
+  if (!el.langSheetBody) return;
+  el.langSheetTitle.textContent = L('언어', 'Language', '言語', '语言');
+  el.langSheetBody.innerHTML = langSheetRows().map((x) => {
+    const on = state.lang === x.code;
+    return `
+      <button class="lang-row${on ? ' is-on' : ''}" type="button" data-set-lang="${x.code}" aria-pressed="${on ? 'true' : 'false'}">
+        <span class="lang-row-text"><span class="lang-row-name">${esc(x.name)}</span><span class="lang-row-sub">${esc(x.sub)}</span></span>
+        <svg class="lang-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+      </button>`;
+  }).join('');
 }
 
 function renderSettingsSheet() {
@@ -1020,39 +1303,43 @@ function renderSettingsSheet() {
   const lang = state.lang;
   const srcs = (feed?.meta?.sources || []).map((s) => `${s.name}${s.ok ? '' : ' (✗)'}`).join(' · ');
   const fx = feed?.meta?.fx;
-  el.settingsTitle.textContent = L('설정', 'Settings');
+  el.settingsTitle.textContent = L('설정', 'Settings', '設定', '设置');
+  const langName = { ko: '한국어', en: 'English', ja: '日本語', zh: '中文' };
   el.settingsSheetBody.innerHTML = `
-    <div class="set-row">
-      <div><div class="set-label">${esc(L('화면 테마', 'Appearance'))}</div></div>
-      <div class="seg" role="group" aria-label="${esc(L('화면 테마', 'Appearance'))}">
-        <button type="button" class="${t === 'system' ? 'is-on' : ''}" data-set-theme="system">${esc(L('자동', 'Auto'))}</button>
-        <button type="button" class="${t === 'light' ? 'is-on' : ''}" data-set-theme="light">${esc(L('라이트', 'Light'))}</button>
-        <button type="button" class="${t === 'dark' ? 'is-on' : ''}" data-set-theme="dark">${esc(L('다크', 'Dark'))}</button>
+    <div class="set-row col">
+      <div class="set-label">${esc(L('언어', 'Language', '言語', '语言'))}</div>
+      <div class="seg seg-4" role="group" aria-label="${esc(L('언어', 'Language', '言語', '语言'))}">
+        ${LANGS.map((code) => `<button type="button" class="${lang === code ? 'is-on' : ''}" data-set-lang="${code}" aria-pressed="${lang === code ? 'true' : 'false'}">${langName[code]}</button>`).join('')}
       </div>
     </div>
     <div class="set-row">
-      <div><div class="set-label">${esc(L('글씨 크기', 'Text size'))}</div></div>
-      <div class="seg" role="group" aria-label="${esc(L('글씨 크기', 'Text size'))}">
-        <button type="button" class="${f === 'small' ? 'is-on' : ''}" data-set-fs="small">${esc(L('작게', 'Small'))}</button>
-        <button type="button" class="${f === 'normal' ? 'is-on' : ''}" data-set-fs="normal">${esc(L('보통', 'Default'))}</button>
-        <button type="button" class="${f === 'large' ? 'is-on' : ''}" data-set-fs="large">${esc(L('크게', 'Large'))}</button>
+      <div><div class="set-label">${esc(L('화면 테마', 'Appearance', '画面テーマ', '界面主题'))}</div></div>
+      <div class="seg" role="group" aria-label="${esc(L('화면 테마', 'Appearance', '画面テーマ', '界面主题'))}">
+        <button type="button" class="${t === 'system' ? 'is-on' : ''}" data-set-theme="system">${esc(L('자동', 'Auto', '自動', '自动'))}</button>
+        <button type="button" class="${t === 'light' ? 'is-on' : ''}" data-set-theme="light">${esc(L('라이트', 'Light', 'ライト', '浅色'))}</button>
+        <button type="button" class="${t === 'dark' ? 'is-on' : ''}" data-set-theme="dark">${esc(L('다크', 'Dark', 'ダーク', '深色'))}</button>
       </div>
     </div>
     <div class="set-row">
-      <div><div class="set-label">${esc(L('언어', 'Language'))}</div></div>
-      <div class="seg" role="group" aria-label="${esc(L('언어', 'Language'))}">
-        <button type="button" class="${lang === 'ko' ? 'is-on' : ''}" data-set-lang="ko">한국어</button>
-        <button type="button" class="${lang === 'en' ? 'is-on' : ''}" data-set-lang="en">English</button>
+      <div><div class="set-label">${esc(L('글씨 크기', 'Text size', '文字サイズ', '字号'))}</div></div>
+      <div class="seg" role="group" aria-label="${esc(L('글씨 크기', 'Text size', '文字サイズ', '字号'))}">
+        <button type="button" class="${f === 'small' ? 'is-on' : ''}" data-set-fs="small">${esc(L('작게', 'Small', '小さく', '小'))}</button>
+        <button type="button" class="${f === 'normal' ? 'is-on' : ''}" data-set-fs="normal">${esc(L('보통', 'Default', '普通', '标准'))}</button>
+        <button type="button" class="${f === 'large' ? 'is-on' : ''}" data-set-fs="large">${esc(L('크게', 'Large', '大きく', '大'))}</button>
       </div>
     </div>
-    <button class="btn-ghost set-danger" type="button" id="setClearSaved">${esc(L('저장한 모델·이슈 비우기', 'Clear saved models & issues'))}</button>
+    <button class="set-row set-row-btn" type="button" id="setRefresh">
+      <span class="set-row-text"><span class="set-label">${esc(L('새로고침', 'Refresh', '更新', '刷新'))}</span><span class="set-desc">${esc(L('최신 정보 다시 불러오기', 'Reload the latest data', '最新情報を再読み込み', '重新加载最新数据'))}</span></span>
+      <svg class="set-row-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+    </button>
+    <button class="btn-ghost set-danger" type="button" id="setClearSaved">${esc(L('저장한 모델·이슈 비우기', 'Clear saved models & issues', '保存したモデル・トピックを削除', '清空收藏的模型和热点'))}</button>
     <div class="set-about">
-      <p><b>${esc(L('오늘의AI (OneulAI)', 'OneulAI'))}</b> · v0.1</p>
-      <p>${esc(L('로그인 없이 10초, 오늘 쓸 AI 1개와 무료·최저가 변화를 알려 주는 AI 스냅샷.', "Your 10-second daily AI snapshot — today's pick, free models and price drops."))}</p>
-      <p><b>${esc(L('데이터 출처', 'Sources'))}</b> · ${esc(srcs || '—')}</p>
+      <p><b>${esc(L('오늘의AI (OneulAI)', 'OneulAI', 'OneulAI', 'OneulAI'))}</b> · v0.2</p>
+      <p>${esc(L('로그인 없이 10초, 오늘 쓸 AI 1개와 무료·최저가 변화를 알려 주는 AI 스냅샷.', "Your 10-second daily AI snapshot — today's pick, free models and price drops.", 'ログイン不要・10秒で、今日使うAI1つと無料・最安値の変化を伝えるAIスナップショット。', '无需登录，10 秒了解今天该用的 AI 与免费·最低价变化的 AI 快照。'))}</p>
+      <p><b>${esc(L('데이터 출처', 'Sources', 'データ出典', '数据来源'))}</b> · ${esc(srcs || '—')}</p>
       ${fx ? `<p>${esc(`1 USD = ₩${fmtInt(fx.usdKrw)} (${fx.date}, ECB)`)}</p>` : ''}
-      <p>${esc(feed?.meta?.disclaimer ? (state.lang === 'ko' ? feed.meta.disclaimer.ko : feed.meta.disclaimer.en) : '')}</p>
-      <p><a class="meta-link" href="https://github.com/seongjoocho/oneulai" target="_blank" rel="noopener noreferrer" style="color:var(--accent);font-weight:700">github.com/seongjoocho/oneulai ↗</a></p>
+      <p>${esc(metaText(feed?.meta?.disclaimer))}</p>
+      <p><a class="meta-link" href="https://github.com/seongjoocho/oneulai" target="_blank" rel="noopener noreferrer" style="color:var(--accent-text);font-weight:600">github.com/seongjoocho/oneulai ↗</a></p>
     </div>`;
 }
 
@@ -1260,6 +1547,10 @@ function openSettingsSheet() {
   renderSettingsSheet();
   openSheet('settingsSheet');
 }
+function openLangSheet() {
+  renderLangSheet();
+  openSheet('langSheet');
+}
 
 function bindSheetDrag() {
   const CLOSE_RATIO = 0.22;
@@ -1415,7 +1706,7 @@ function bindPressFeedback() {
   window.addEventListener('blur', clear);
 }
 
-/* ───────────── 스크롤: ↑ 버튼 + 독 ───────────── */
+/* ───────────── 스크롤: ↑ 버튼 ───────────── */
 function bindScrollFx() {
   let raf = 0;
   const onScroll = () => {
@@ -1443,20 +1734,18 @@ function bindEvents() {
     const tabBtn = t.closest('#tabbar [data-tab]');
     if (tabBtn) { setTab(tabBtn.dataset.tab); return; }
 
-    // 언어 토글
-    const langBtn = t.closest('[data-lang-opt]');
-    if (langBtn) { if (langBtn.dataset.langOpt !== state.lang) setLang(langBtn.dataset.langOpt); return; }
-
-    if (t.closest('#refreshBtn')) { refreshFeed(); return; }
+    // 언어 버튼 (헤더 지구본) / 설정 (헤더 톱니)
+    if (t.closest('#langBtn')) { openLangSheet(); return; }
     if (t.closest('#settingsBtn')) { openSettingsSheet(); return; }
     if (t.closest('#goFreeBtn')) { setTab('free'); return; }
     if (t.closest('#scrollFab')) { window.scrollTo({ top: 0, behavior: reducedMotion() ? 'auto' : 'smooth' }); return; }
+    if (t.closest('#setRefresh')) { refreshFeed(); return; }
 
     // 픽 카드
     if (t.closest('#pickCopyBtn')) {
       e.preventDefault();
       const p = feed?.pick;
-      if (p) copyWithFeedback(state.lang === 'ko' ? p.prompt.ko : p.prompt.en, el.pickCopyBtn, L('프롬프트를 복사했어요', 'Prompt copied'));
+      if (p) copyWithFeedback(pickPromptText(p), el.pickCopyBtn, L('프롬프트를 복사했어요', 'Prompt copied', 'プロンプトをコピーしました', '已复制提示词'));
       return;
     }
     if (t.closest('#pickPromptOpenBtn')) { openPromptSheet(feed?.pick?.tipId); return; }
@@ -1470,7 +1759,7 @@ function bindEvents() {
     const copyTip = t.closest('[data-copy-tip]');
     if (copyTip) {
       const tip = tipById.get(copyTip.dataset.copyTip);
-      if (tip) copyWithFeedback(state.lang === 'ko' ? tip.prompt.ko : tip.prompt.en, copyTip, L('꿀팁 프롬프트를 복사했어요', 'Tip prompt copied'));
+      if (tip) copyWithFeedback(tipField(tip, 'prompt'), copyTip, L('꿀팁 프롬프트를 복사했어요', 'Tip prompt copied', 'コツのプロンプトをコピーしました', '已复制技巧提示词'));
       return;
     }
     const openTip = t.closest('[data-open-tip]');
@@ -1507,17 +1796,23 @@ function bindEvents() {
       lsSet(LS.saved, state.saved);
       render();
       if (state.openSheet === 'settingsSheet') renderSettingsSheet();
-      toast(L('저장함을 비웠어요', 'Saved list cleared'));
+      toast(L('저장함을 비웠어요', 'Saved list cleared', '保存済みをすべて削除しました', '已清空收藏'));
       return;
     }
 
-    // 설정 시트 컨트롤
+    // 설정 시트 · 언어 시트 컨트롤
     const th = t.closest('[data-set-theme]');
     if (th) { state.themePref = th.dataset.setTheme; lsSet(LS.theme, state.themePref); applyTheme(); renderSettingsSheet(); return; }
     const fs = t.closest('[data-set-fs]');
     if (fs) { state.fsPref = fs.dataset.setFs; lsSet(LS.fs, state.fsPref); applyFontPref(); renderSettingsSheet(); return; }
     const lg = t.closest('[data-set-lang]');
-    if (lg) { if (lg.dataset.setLang !== state.lang) setLang(lg.dataset.setLang); return; }
+    if (lg) {
+      const next = normalizeLang(lg.dataset.setLang);
+      const fromLangSheet = !!lg.closest('#langSheet');
+      if (next && next !== state.lang) setLang(next);
+      if (fromLangSheet) closeSheet('langSheet', 0);
+      return;
+    }
   });
 
   el.freeSearch.addEventListener('input', () => {
@@ -1536,8 +1831,8 @@ function bindEvents() {
 /* ───────────── 시작 ───────────── */
 function cacheEls() {
   const ids = [
-    'offlineBanner', 'brandName', 'statLine', 'langToggle', 'refreshBtn', 'settingsBtn', 'main', 'footer', 'scrollFab',
-    'compareBar', 'compareClear', 'compareOpen', 'tabbar', 'tabbar', 'toast', 'savedTabDot',
+    'offlineBanner', 'brandName', 'statLine', 'langBtn', 'settingsBtn', 'main', 'footer', 'scrollFab',
+    'compareBar', 'compareClear', 'compareOpen', 'tabbar', 'toast', 'savedTabDot',
     'pickCard', 'pickEyebrow', 'pickSignal', 'pickTitle', 'pickModelBtn', 'pickModelName', 'pickModelProvider',
     'pickReason', 'pickOpenBtn', 'pickDetailBtn', 'pickPromptLabel', 'pickCopyBtn', 'pickPromptOpenBtn', 'pickPromptText', 'pickNote',
     'tipsHeading', 'tipsSub', 'tipsList', 'issuesHeading', 'issuesSub', 'issueFilters', 'issueList', 'issueNote',
@@ -1548,6 +1843,7 @@ function cacheEls() {
     'savedHeading', 'savedClear', 'savedEmpty', 'savedModelsWrap', 'savedModelsHeading', 'savedModels', 'savedIssuesWrap', 'savedIssuesHeading', 'savedIssues',
     'modelSheet', 'modelSheetTitle', 'modelSheetBody', 'compareSheet', 'compareTitle', 'compareSheetBody',
     'promptSheet', 'promptSheetTitle', 'promptSheetBody', 'settingsSheet', 'settingsTitle', 'settingsSheetBody',
+    'langSheet', 'langSheetTitle', 'langSheetBody',
   ];
   for (const id of ids) el[id] = document.getElementById(id);
   el.settingsTitle = document.getElementById('settingsSheetTitle');
@@ -1555,9 +1851,8 @@ function cacheEls() {
 }
 
 function loadPrefs() {
-  const savedLang = lsGet(LS.lang, null);
-  if (savedLang === 'ko' || savedLang === 'en') state.lang = savedLang;
-  else state.lang = (navigator.language || 'ko').toLowerCase().startsWith('ko') ? 'ko' : 'en';
+  const savedLang = normalizeLang(lsGet(LS.lang, null));
+  state.lang = savedLang || detectNavigatorLang();
 
   const savedTheme = lsGet(LS.theme, null);
   state.themePref = ['system', 'light', 'dark'].includes(savedTheme) ? savedTheme : 'system';
@@ -1580,8 +1875,8 @@ function applyDeepLinks() {
   const q = new URLSearchParams(location.search);
   const hash = new URLSearchParams(location.hash.replace(/^#/, ''));
   const get = (k) => q.get(k) ?? hash.get(k);
-  const lang = get('lang');
-  if (lang === 'ko' || lang === 'en') state.lang = lang;
+  const lang = normalizeLang(get('lang'));
+  if (lang) { state.lang = lang; lsSet(LS.lang, lang); }
   const theme = get('theme');
   if (['system', 'light', 'dark'].includes(theme)) state.themePref = theme;
   const fs = get('fs');
@@ -1596,14 +1891,9 @@ async function init() {
   applyDeepLinks();
   applyTheme();
   applyFontPref();
-  document.documentElement.lang = state.lang;
+  document.documentElement.lang = htmlLang(state.lang);
   document.documentElement.dataset.lang = state.lang;
-  document.title = L('오늘의AI — 오늘 쓸 AI 1개, 10초 만에', "OneulAI — Today's AI pick in 10 seconds");
-  $$('.lang-opt').forEach((b) => {
-    const on = b.dataset.langOpt === state.lang;
-    b.classList.toggle('is-on', on);
-    b.setAttribute('aria-pressed', on ? 'true' : 'false');
-  });
+  document.title = pageTitle();
   bindEvents();
   bindPressFeedback();
   bindSheetDrag();
@@ -1632,7 +1922,7 @@ async function init() {
   } catch {
     offlineFromFetch = true;
     updateOfflineBanner();
-    if (!feed) toast(L('불러오지 못했어요 · 잠시 뒤 다시', "Couldn't load — try again"));
+    if (!feed) toast(L('불러오지 못했어요 · 잠시 뒤 다시', "Couldn't load — try again", '読み込めませんでした · しばらくしてから再試行してください', '加载失败 · 请稍后重试'));
   }
   // 저장된 탭이면 내용 최신화
   if (state.tab === 'saved') renderSaved();

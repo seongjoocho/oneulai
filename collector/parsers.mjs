@@ -553,3 +553,436 @@ export function selectIssues({ hn = [], hf = [], lobsters = [] }, { limit = 14 }
   }
   return out;
 }
+
+/* ═════════════════════════════════════════════════════════════════
+   v0.3 — 그림(image) · 영상(video) · 음성·더빙(voice) 실측 파서
+   출처 (전부 무료·무키 공개 응답)
+    · Vercel AI Gateway  GET https://ai-gateway.vercel.sh/v1/models
+        type image  → pricing.image (장당 USD) · image_dimension_quality_pricing (해상도·품질별)
+        type video  → pricing.video_duration_pricing (해상도·오디오·모드별 초당 USD) · video_token_pricing · video_capabilities
+        type speech → pricing.speech_input_character_cost (자당 USD) — 자당 가격이 있는 TTS 만
+    · Artificial Analysis 리더보드 HTML 표
+        /image/leaderboard/text-to-image · /image/leaderboard/editing
+        /video/leaderboard/text-to-video · /video/leaderboard/image-to-video · /video/leaderboard/video-editing
+        컬럼: rank · model · Elo(±CI) · samples · released · Pricing ($/1k imgs 또는 $/min)
+    · LMArena 리더보드 데이터셋 (HF datasets-server)
+        config text_to_image · image_edit · text_to_video · image_to_video · video_edit — category=overall
+   ═════════════════════════════════════════════════════════════════ */
+
+export const MEDIA_UNITS = { videoSeconds: 5, charsPerMinute: 300, charsUnit: 1000 };
+
+export const AA_BOARDS = {
+  image: 'https://artificialanalysis.ai/image/leaderboard/text-to-image',
+  imageEdit: 'https://artificialanalysis.ai/image/leaderboard/editing',
+  video: 'https://artificialanalysis.ai/video/leaderboard/text-to-video',
+  videoI2v: 'https://artificialanalysis.ai/video/leaderboard/image-to-video',
+  videoEdit: 'https://artificialanalysis.ai/video/leaderboard/video-editing',
+};
+
+export const LMARENA_CONFIGS = {
+  image: 'text_to_image',
+  imageEdit: 'image_edit',
+  video: 'text_to_video',
+  videoI2v: 'image_to_video',
+  videoEdit: 'video_edit',
+};
+
+export function mediaSlug(s = '') {
+  return String(s).toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 56) || 'model';
+}
+
+/** 이름 매칭 키 — 소문자 · 괄호 내용 제거 · 영숫자만 ("Muse Video 2 (720p)" ↔ "Muse Video 2") */
+export function mediaNameKey(s = '') {
+  return String(s).toLowerCase().replace(/\(.*?\)/g, ' ').replace(/[^a-z0-9]+/g, '');
+}
+
+/** AA 이름 ↔ Gateway 모델 ID (키가 안 맞는 소수만 손으로 보정 — 추측 아님, 같은 모델 확인분만) */
+export const MEDIA_GW_ALIASES = {
+  museimage2: 'meta/muse-image-2.0',
+  museimage: 'meta/muse-image-1.0',
+  h3image: 'minimax/minimax-h3-image',
+  h3imagehighspeed: 'minimax/minimax-h3-image-highspeed',
+  recraftv2: 'recraft/recraft-v2',
+  recraftv3: 'recraft/recraft-v3',
+  recraftv4: 'recraft/recraft-v4',
+  recraftv4pro: 'recraft/recraft-v4-pro',
+  recraftv41: 'recraft/recraft-v4.1',
+  recraftv41pro: 'recraft/recraft-v4.1-pro',
+  seedream40: 'bytedance/seedream-4.0',
+  musevideo2720p: 'meta/muse-video-2.0',
+  dreaminaseedance26: 'bytedance/seedance-2.6',
+  dreaminaseedance25: 'bytedance/seedance-2.5',
+  dreaminaseedance26flash: 'bytedance/seedance-2.6-flash',
+  dreaminaseedance25flash720p: 'bytedance/seedance-2.5-flash',
+  dreaminaseedance20: 'bytedance/seedance-2.0',
+  wan30: 'alibaba/wan-v3.0-video',
+  wan30prime: 'alibaba/wan-v3.0-video-prime',
+  veo31fast: 'google/veo-3.1-fast-generate-001',
+  veo31lite: 'google/veo-3.1-lite-generate-001',
+  kling40flash: 'klingai/kling-4.0-flash',
+  grokimaginevideo: 'spacexai/grok-imagine-video',
+  flux31quality: 'bfl/flux-3.1-video',
+  flux31fast: 'bfl/flux-3.1-video',
+};
+
+/** AA 이름 ↔ LMArena 이름 (키가 안 맞는 소수만) */
+export const LM_ALIASES = {
+  nanobanana3: 'gemininanobanana3',
+  nanobanana21: 'gemininanobanana21',
+};
+
+const GATEWAY_MAKER = {
+  openai: 'OpenAI', google: 'Google', anthropic: 'Anthropic', bfl: 'Black Forest Labs', bytedance: 'ByteDance Seed',
+  klingai: 'KlingAI', meta: 'Meta', microsoft: 'Microsoft AI', recraft: 'Recraft', minimax: 'MiniMax', alibaba: 'Alibaba',
+  spacexai: 'SpaceXAI', xai: 'xAI', elevenlabs: 'ElevenLabs', deepgram: 'Deepgram', assemblyai: 'AssemblyAI',
+  'fish-audio': 'Fish Audio', inworld: 'Inworld', mistral: 'Mistral', topaz: 'Topaz', heygen: 'HeyGen', blackforestlabs: 'Black Forest Labs',
+};
+export function gatewayMaker(raw) {
+  const owner = String(raw?.owned_by || String(raw?.id || '').split('/')[0] || '').toLowerCase();
+  return GATEWAY_MAKER[owner] || (owner ? owner.charAt(0).toUpperCase() + owner.slice(1) : 'Other');
+}
+
+/** 제공사 → 공식 지원국 확인 3곳 매핑 (Anthropic · OpenAI · Google 만) */
+export function regionIdOfMaker(maker = '') {
+  const m = String(maker).toLowerCase();
+  if (m.includes('openai')) return 'openai';
+  if (m.includes('google')) return 'google';
+  if (m.includes('anthropic')) return 'anthropic';
+  return null;
+}
+
+function numOrNull(v) {
+  if (v === null || v === undefined || v === '') return null;
+  const n = typeof v === 'number' ? v : Number(String(v).replace(/,/g, ''));
+  return Number.isFinite(n) ? n : null;
+}
+
+function unixToYearMonth(sec) {
+  const n = Number(sec);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  const d = new Date(n * 1000 + 9 * 3600 * 1000);
+  return d.toISOString().slice(0, 7);
+}
+
+/* ───────────── Vercel AI Gateway ───────────── */
+
+export function parseGatewayModels(json) {
+  if (!json || !Array.isArray(json.data)) throw new Error('Vercel AI Gateway 응답 형식 오류: data 배열 없음');
+  return json.data.filter((m) => m && typeof m === 'object' && m.id && m.type);
+}
+
+export function normalizeGatewayImage(raw) {
+  const p = raw.pricing || {};
+  const tiers = (Array.isArray(p.image_dimension_quality_pricing) ? p.image_dimension_quality_pricing : [])
+    .map((t) => ({ size: String(t?.size || ''), quality: t?.quality ? String(t.quality) : null, usd: numOrNull(t?.cost) }))
+    .filter((t) => t.usd != null);
+  const base = numOrNull(p.image);
+  const priceUsd = base != null ? base : (tiers.length ? Math.min(...tiers.map((t) => t.usd)) : null);
+  const maker = gatewayMaker(raw);
+  return {
+    id: String(raw.id), name: String(raw.name || raw.id), maker, regionId: regionIdOfMaker(maker),
+    priceUsd, tiers,
+    free: priceUsd === 0,
+    inMod: Array.isArray(raw.modalities?.input) ? raw.modalities.input : [],
+    released: unixToYearMonth(raw.released || raw.created),
+    desc: cleanText(raw.description || '').slice(0, 240),
+  };
+}
+
+export function normalizeGatewayVideo(raw) {
+  const p = raw.pricing || {};
+  const caps = raw.video_capabilities || {};
+  const tiers = (Array.isArray(p.video_duration_pricing) ? p.video_duration_pricing : [])
+    .map((t) => ({
+      resolution: t?.resolution ? String(t.resolution) : null,
+      audio: typeof t?.audio === 'boolean' ? t.audio : null,
+      mode: t?.mode ? String(t.mode) : null,
+      usdPerSecond: numOrNull(t?.cost_per_second),
+    }))
+    .filter((t) => t.usdPerSecond != null);
+  const tokenTiers = (Array.isArray(p.video_token_pricing?.tiers) ? p.video_token_pricing.tiers : [])
+    .map((t) => ({ resolution: t?.resolution ? String(t.resolution) : null, usdPerMillionTokens: numOrNull(t?.no_video_input?.cost_per_million_tokens) }))
+    .filter((t) => t.usdPerMillionTokens != null);
+  const priced = tiers.filter((t) => t.usdPerSecond != null);
+  const minTier = priced.length ? priced.reduce((a, b) => (b.usdPerSecond < a.usdPerSecond ? b : a)) : null;
+  const maker = gatewayMaker(raw);
+  const durs = Array.isArray(caps.supported_durations_seconds) ? caps.supported_durations_seconds.map(Number).filter(Number.isFinite) : [];
+  return {
+    id: String(raw.id), name: String(raw.name || raw.id), maker, regionId: regionIdOfMaker(maker),
+    tiers, tokenTiers,
+    pricePer5sUsd: minTier ? round(minTier.usdPerSecond * MEDIA_UNITS.videoSeconds, 5) : null,
+    priceBasis: minTier ? minTier.resolution : null,
+    free: minTier ? minTier.usdPerSecond === 0 : false,
+    resolutions: Array.isArray(caps.supported_resolutions) ? caps.supported_resolutions : [],
+    durations: durs.length ? [Math.min(...durs), Math.max(...durs)] : null,
+    aspectRatios: Array.isArray(caps.supported_aspect_ratios) ? caps.supported_aspect_ratios.slice(0, 8) : [],
+    audio: caps.generate_audio === true,
+    operations: Array.isArray(caps.supported_operations) ? caps.supported_operations : [],
+    released: unixToYearMonth(raw.released || raw.created),
+    desc: cleanText(raw.description || '').slice(0, 240),
+  };
+}
+
+export function normalizeGatewaySpeech(raw) {
+  const p = raw.pricing || {};
+  const perChar = numOrNull(p.speech_input_character_cost);
+  if (perChar == null) return null;            // 자당 가격이 있는 더빙(TTS)만 — 음악·효과음(초당) 제외
+  const maker = gatewayMaker(raw);
+  const input = numOrNull(p.input);
+  return {
+    id: `vo-${String(raw.id).replace(/[^a-z0-9]+/gi, '-').toLowerCase()}`,
+    gatewayId: String(raw.id), name: String(raw.name || raw.id), maker, regionId: regionIdOfMaker(maker),
+    perCharUsd: perChar,
+    per1kUsd: round(perChar * MEDIA_UNITS.charsUnit, 6),
+    perMinUsd: round(perChar * MEDIA_UNITS.charsPerMinute, 6),
+    free: perChar === 0 && (input == null || input === 0),
+    released: unixToYearMonth(raw.released || raw.created),
+    desc: cleanText(raw.description || '').slice(0, 240),
+  };
+}
+
+/* ───────────── Artificial Analysis 리더보드 HTML 표 ───────────── */
+
+/**
+ * AA 표 한 장 파싱 — <tbody> 의 <tr> 마다
+ *   [0] rank(문자열, "2-4" 같은 동률 표기 가능) · [1] creator rank · [2] model · [3] elo ±ci · [4] samples · [5] released · [6] price
+ * 반환: { rank, rankLabel, name, maker, elo, eloCi, samples, released, priceRaw, priceUnit:'image'|'min'|null, priceUsd }
+ */
+export function parseAaLeaderboard(html) {
+  const h = String(html || '');
+  const i = h.search(/<tbody\b/i);
+  const j = i >= 0 ? h.toLowerCase().indexOf('</tbody>', i) : -1;
+  if (i < 0 || j < 0) throw new Error('AA 리더보드 표(tbody)를 찾지 못했어요');
+  const body = h.slice(i, j);
+  const rows = [];
+  for (const tr of body.split(/<tr\b/i).slice(1)) {
+    const nm = /<span class="font-medium[^"]*"[^>]*>([\s\S]*?)<\/span>/i.exec(tr);
+    if (!nm) continue;
+    const name = cleanText(nm[1]);
+    if (!name) continue;
+    const eloM = /<span class="w-10 text-right">(\d+)<\/span>/i.exec(tr);
+    const ciM = /±\s*(\d+)/.exec(tr);
+    const orgM = /<img[^>]+alt="([^"]+?)\s+logo"/i.exec(tr);
+    const tds = Array.from(tr.matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/gi)).map((m) => cleanText(m[1]));
+    const rankLabel = tds[0] || '';
+    const rank = parseInt(rankLabel, 10);
+    const samples = numOrNull(String(tds[4] || '').replace(/[^\d]/g, ''));
+    const released = tds[5] || null;
+    const priceRaw = tds[6] || '';
+    let priceUnit = null;
+    let priceUsd = null;
+    const imgM = /^\$([\d.,]+)\s*\/\s*1k\s+imgs?/i.exec(priceRaw);
+    const minM = /^\$([\d.,]+)\s*\/\s*min/i.exec(priceRaw);
+    if (imgM) { priceUnit = 'image'; priceUsd = numOrNull(imgM[1]) != null ? round(numOrNull(imgM[1]) / 1000, 6) : null; }
+    else if (minM) { priceUnit = 'min'; priceUsd = numOrNull(minM[1]); }
+    const elo = eloM ? Number(eloM[1]) : null;
+    const ci = ciM ? Number(ciM[1]) : null;
+    rows.push({
+      rank: Number.isFinite(rank) ? rank : rows.length + 1,
+      rankLabel: rankLabel || String(rows.length + 1),
+      name,
+      maker: orgM ? cleanText(orgM[1]) : '',
+      elo,
+      eloCi: elo != null && ci != null ? [elo - ci, elo + ci] : null,
+      samples,
+      released,
+      priceRaw,
+      priceUnit,
+      priceUsd,
+      noApi: !priceUsd && /no api/i.test(priceRaw),
+    });
+  }
+  return rows;
+}
+
+/* ───────────── LMArena 리더보드 데이터셋 (HF datasets-server) ───────────── */
+
+export function parseLmarenaRows(json, { category = 'overall' } = {}) {
+  if (!json || !Array.isArray(json.rows)) throw new Error('LMArena rows 응답 형식 오류: rows 배열 없음');
+  const out = [];
+  for (const item of json.rows) {
+    const r = item && item.row;
+    if (!r || !r.model_name) continue;
+    if ((r.category || 'overall') !== category) continue;
+    out.push({
+      rank: Number(r.rank) || out.length + 1,
+      model: String(r.model_name),
+      org: String(r.organization || ''),
+      rating: Math.round(Number(r.rating) || 0),
+      votes: Number(r.vote_count) || 0,
+      publishDate: r.leaderboard_publish_date ? String(r.leaderboard_publish_date) : null,
+    });
+  }
+  return out;
+}
+
+/* ───────────── 카테고리 조립 (AA 순위 + LMArena 투표 + Gateway 가격/기능) ───────────── */
+
+function gatewayIndex(gwList) {
+  const byId = new Map();
+  const byKey = new Map();
+  for (const g of gwList) {
+    byId.set(g.id, g);
+    byKey.set(mediaNameKey(g.name), g);
+    byKey.set(mediaNameKey(String(g.id).split('/').pop()), g);
+  }
+  return { byId, byKey };
+}
+
+function pickGateway(gwIdx, key) {
+  const aliasId = MEDIA_GW_ALIASES[key];
+  if (aliasId && gwIdx.byId.has(aliasId)) return gwIdx.byId.get(aliasId);
+  return gwIdx.byKey.get(key) || null;
+}
+
+function videoBasisFromGateway(perMinUsd, gw) {
+  if (!gw || !(perMinUsd > 0) || !Array.isArray(gw.tiers) || !gw.tiers.length) return null;
+  const hit = gw.tiers
+    .filter((t) => t.resolution && t.audio !== true)
+    .find((t) => Math.abs(t.usdPerSecond * 60 - perMinUsd) / perMinUsd < 0.02)
+    || gw.tiers.find((t) => t.resolution && Math.abs(t.usdPerSecond * 60 - perMinUsd) / perMinUsd < 0.02);
+  return hit ? hit.resolution : null;
+}
+
+function buildAaMedia({ rows, boardUrl, idPrefix, lmByKey, gwIdx, kind }) {
+  const models = [];
+  const seen = new Set();
+  for (const r of rows) {
+    const key = mediaNameKey(r.name);
+    const id = `${idPrefix}-${mediaSlug(r.name)}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const gw = pickGateway(gwIdx, key);
+    const lm = lmByKey.get(key) || (LM_ALIASES[key] ? lmByKey.get(LM_ALIASES[key]) : null) || null;
+    const maker = r.maker || (gw ? gw.maker : '');
+    let priceUsd = r.priceUsd;
+    let priceBasis = null;
+    let priceUnit = r.priceUnit;
+    if (kind === 'image') {
+      // AA: $/1k imgs → 장당 USD
+    } else {
+      // AA: $/min → 5초 USD + 기준 해상도
+      const nameBasis = /\((\d{3,4}p)\)/i.exec(r.name);
+      priceBasis = nameBasis ? nameBasis[1].toLowerCase() : videoBasisFromGateway(r.priceUsd, gw || null);
+    }
+    const model = {
+      id,
+      name: r.name,
+      maker,
+      elo: r.elo,
+      eloCi: r.eloCi,
+      rank: r.rank,
+      rankLabel: r.rankLabel,
+      samples: r.samples,
+      released: r.released,
+      priceUsd,                                 // image: 장당 · video: 분당
+      priceUnit,                                // 'image' | 'min' | null
+      priceRaw: r.priceRaw,
+      priceBasis,                               // video: 해상도(확인된 경우) 또는 null(해상도 미표기)
+      noApi: r.noApi,
+      free: !!priceUsd && priceUsd === 0,
+      lmarena: lm ? { rank: lm.rank, rating: lm.rating, votes: lm.votes, publishDate: lm.publishDate } : null,
+      gatewayId: gw ? gw.id : null,
+      gateway: gw || null,
+      regionId: regionIdOfMaker(maker),
+      url: boardUrl,
+    };
+    if (kind === 'video') {
+      model.pricePer5sUsd = priceUsd != null ? round((priceUsd / 60) * MEDIA_UNITS.videoSeconds, 5) : null;
+    }
+    models.push(model);
+  }
+  return models;
+}
+
+function minBy(arr, fn, tie = null) {
+  let best = null;
+  let bv = Infinity;
+  let bt = -Infinity;
+  for (const x of arr) {
+    const v = fn(x);
+    if (v == null || !Number.isFinite(v)) continue;
+    const t = tie ? (tie(x) ?? -Infinity) : 0;
+    if (v < bv || (v === bv && t > bt)) { bv = v; best = x; bt = t; }
+  }
+  return best;
+}
+
+export function buildImageCategory({ aaRows = [], aaEditRows = [], lmRows = [], lmEditRows = [], gwImages = [] } = {}) {
+  const gwIdx = gatewayIndex(gwImages);
+  const lmByKey = new Map(lmRows.map((r) => [mediaNameKey(r.model), r]));
+  const lmEditByKey = new Map(lmEditRows.map((r) => [mediaNameKey(r.model), r]));
+  const models = buildAaMedia({ rows: aaRows, boardUrl: AA_BOARDS.image, idPrefix: 'img', lmByKey, gwIdx, kind: 'image' });
+  const edit = buildAaMedia({ rows: aaEditRows, boardUrl: AA_BOARDS.imageEdit, idPrefix: 'ed', lmByKey: lmEditByKey, gwIdx, kind: 'image' });
+  const priced = models.filter((m) => m.priceUsd != null && m.priceUsd > 0 && m.elo != null);
+  const quality = models.find((m) => m.elo != null) || models[0] || null;
+  const value = minBy(priced, (m) => m.priceUsd, (m) => m.elo);
+  const editPriced = edit.filter((m) => m.priceUsd != null && m.priceUsd > 0 && m.elo != null);
+  // AA 순위에 없고 Gateway 에만 있는 그림 모델(가격 있는 것) — 순위 밖 'Gateway 추가 모델'
+  const usedGw = new Set(models.map((m) => m.gatewayId).filter(Boolean));
+  const extra = gwImages
+    .filter((g) => !usedGw.has(g.id) && g.priceUsd != null)
+    .map((g) => ({
+      id: `imgw-${mediaSlug(g.id)}`, name: g.name, maker: g.maker, elo: null, eloCi: null, rank: null, rankLabel: null,
+      samples: null, released: g.released, priceUsd: g.priceUsd, priceUnit: 'image', priceRaw: null, priceBasis: null,
+      noApi: false, free: g.priceUsd === 0, lmarena: null, gatewayId: g.id, gateway: g, regionId: g.regionId,
+      url: 'https://ai-gateway.vercel.sh/v1/models', source: 'gateway',
+    }));
+  return {
+    models, edit, extra,
+    top: {
+      quality: quality ? quality.id : null,
+      value: value ? value.id : null,
+      free: models.find((m) => m.free) ? models.find((m) => m.free).id : null,
+    },
+    editTop: {
+      quality: edit.find((m) => m.elo != null) ? edit.find((m) => m.elo != null).id : null,
+      value: minBy(editPriced, (m) => m.priceUsd, (m) => m.elo) ? minBy(editPriced, (m) => m.priceUsd, (m) => m.elo).id : null,
+    },
+  };
+}
+
+export function buildVideoCategory({ aaRows = [], aaI2vRows = [], aaEditRows = [], lmRows = [], lmI2vRows = [], lmEditRows = [], gwVideos = [] } = {}) {
+  const gwIdx = gatewayIndex(gwVideos);
+  const lmByKey = new Map(lmRows.map((r) => [mediaNameKey(r.model), r]));
+  const lmI2vByKey = new Map(lmI2vRows.map((r) => [mediaNameKey(r.model), r]));
+  const lmEditByKey = new Map(lmEditRows.map((r) => [mediaNameKey(r.model), r]));
+  const models = buildAaMedia({ rows: aaRows, boardUrl: AA_BOARDS.video, idPrefix: 'vid', lmByKey, gwIdx, kind: 'video' });
+  const i2v = buildAaMedia({ rows: aaI2vRows, boardUrl: AA_BOARDS.videoI2v, idPrefix: 'i2v', lmByKey: lmI2vByKey, gwIdx, kind: 'video' });
+  const edit = buildAaMedia({ rows: aaEditRows, boardUrl: AA_BOARDS.videoEdit, idPrefix: 'ved', lmByKey: lmEditByKey, gwIdx, kind: 'video' });
+  const priced = models.filter((m) => m.pricePer5sUsd != null && m.pricePer5sUsd > 0 && m.elo != null);
+  const quality = models.find((m) => m.elo != null) || models[0] || null;
+  const value = minBy(priced, (m) => m.pricePer5sUsd, (m) => m.elo);
+  const usedGw = new Set([...models, ...i2v, ...edit].map((m) => m.gatewayId).filter(Boolean));
+  const extra = gwVideos
+    .filter((g) => !usedGw.has(g.id) && g.pricePer5sUsd != null && g.pricePer5sUsd > 0)
+    .map((g) => ({
+      id: `vidw-${mediaSlug(g.id)}`, name: g.name, maker: g.maker, elo: null, eloCi: null, rank: null, rankLabel: null,
+      samples: null, released: g.released, priceUsd: g.pricePer5sUsd != null ? round((g.pricePer5sUsd / MEDIA_UNITS.videoSeconds) * 60, 4) : null,
+      priceUnit: 'min', priceRaw: null, priceBasis: g.priceBasis, pricePer5sUsd: g.pricePer5sUsd,
+      noApi: false, free: g.free, lmarena: null, gatewayId: g.id, gateway: g, regionId: g.regionId,
+      url: 'https://ai-gateway.vercel.sh/v1/models', source: 'gateway',
+    }));
+  return {
+    models, i2v, edit, extra,
+    top: {
+      quality: quality ? quality.id : null,
+      value: value ? value.id : null,
+      free: models.find((m) => m.free) ? models.find((m) => m.free).id : null,
+    },
+    i2vTop: { quality: i2v.find((m) => m.elo != null) ? i2v.find((m) => m.elo != null).id : null },
+    editTop: { quality: edit.find((m) => m.elo != null) ? edit.find((m) => m.elo != null).id : null },
+  };
+}
+
+export function buildVoiceCategory({ gwSpeech = [] } = {}) {
+  const models = [...gwSpeech].sort((a, b) => (a.per1kUsd - b.per1kUsd) || a.name.localeCompare(b.name));
+  const free = models.filter((m) => m.free);
+  const paid = models.filter((m) => !m.free);
+  const value = paid.length ? paid.reduce((a, b) => (b.per1kUsd < a.per1kUsd ? b : a)) : null;
+  return {
+    models,
+    top: { value: value ? value.id : null, free: free.length ? free[0].id : null },
+  };
+}

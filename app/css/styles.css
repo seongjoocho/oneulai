@@ -53,7 +53,7 @@
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
   --spring: cubic-bezier(0.22, 1, 0.36, 1);
 
-  --font: "Pretendard", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", system-ui, "Segoe UI", Roboto, sans-serif;
+  --font: "Pretendard", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", system-ui, "Segoe UI", Roboto, "Noto Color Emoji", "Apple Color Emoji", "Segoe UI Emoji", sans-serif;
 
   /* 타이포 토큰 — rem 이라 html font-size(글씨 크기 설정)에 따라 통째로 커진다 */
   --t-xs: 0.8rem;      /* 12px @15 — 캡션 최소 */
@@ -66,10 +66,10 @@
 
 /* 4개 언어 글꼴 폴백 — Pretendard 에 없는 한자·가나를 시스템 산세리프로 깔끔하게 */
 html[data-lang="ja"] {
-  --font: "Pretendard", -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", "Yu Gothic UI", "Meiryo", "Noto Sans JP", "Noto Sans CJK JP", system-ui, sans-serif;
+  --font: "Pretendard", -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", "Yu Gothic UI", "Meiryo", "Noto Sans JP", "Noto Sans CJK JP", system-ui, "Noto Color Emoji", "Apple Color Emoji", "Segoe UI Emoji", sans-serif;
 }
 html[data-lang="zh"] {
-  --font: "Pretendard", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Noto Sans CJK SC", system-ui, sans-serif;
+  --font: "Pretendard", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Noto Sans CJK SC", system-ui, "Noto Color Emoji", "Apple Color Emoji", "Segoe UI Emoji", sans-serif;
 }
 
 html[data-theme="dark"] {
@@ -235,7 +235,7 @@ button, a.btn-primary, .rank-row, .issue-item, .tip-card, .free-row, .change-car
 /* ───────── ① 오늘 — 오늘의 AI 픽 (카드 1겹) ───────── */
 .pick {
   position: relative;
-  margin: 14px 16px 4px;
+  margin: 10px 16px 4px;
   padding: 20px;
   border-radius: 24px;
   background: var(--card);
@@ -432,7 +432,7 @@ button, a.btn-primary, .rank-row, .issue-item, .tip-card, .free-row, .change-car
   color: var(--sub);
   line-height: 1.5;
   display: -webkit-box;
-  -webkit-line-clamp: 3;
+  -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
   white-space: pre-line;
@@ -883,3 +883,99 @@ html[data-theme="dark"] .toast { background: rgba(245, 245, 247, 0.94); color: #
     transition-duration: 0.001ms !important;
   }
 }
+
+/* ═════════════════════════════════════════════════════════════════
+   v0.3 — 카테고리 스위처(글·그림·영상·비서 + 더보기) · 미디어 카드
+   · 지역(국가 사용 가능) 상태 1칩 · 지원국 국기 그리드 · 비서 기준 칩
+   Apple Blue 미니멀 토큰 그대로: 선택 칩만 #007AFF/#0A84FF · 그림자 추가 0 · 12px 미만 0
+   ═════════════════════════════════════════════════════════════════ */
+
+/* ── 카테고리 스위처 (헤더 안 · 오늘/순위 탭에서만 표시) ── */
+.cat-bar { display: flex; gap: 4px; padding: 0 12px; }
+.cat-chip {
+  flex: 1 1 0; min-width: 0; min-height: 44px; padding: 0 4px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: none; border-radius: 999px;
+  background: transparent; color: var(--sub);
+  font-size: 0.933rem; font-weight: 600; letter-spacing: -0.01em;
+  white-space: nowrap; overflow: hidden;
+}
+.cat-chip.is-on { background: var(--accent); color: var(--on-accent); }
+.cat-chip.cat-more { flex: 0 0 auto; padding: 0 12px; color: var(--accent-text); }
+.cat-chip.cat-more.is-on { background: var(--accent); color: var(--on-accent); }
+.cat-chip.is-pressing { transform: scale(0.97); opacity: 0.9; }
+
+/* ── 지역(국가 사용 가능) 상태 1칩 — 기본 화면에선 국기 나열 없음 ── */
+.region-chip {
+  display: inline-flex; align-items: center; gap: 2px; flex: 0 0 auto;
+  font-size: var(--t-xs); font-weight: 600; line-height: 1.25; white-space: nowrap;
+  padding: 2px 8px; border-radius: 999px;
+  background: var(--card-2); color: var(--sub);
+}
+.region-chip[data-region="korea"] { background: var(--accent-weak); color: var(--accent-text); }
+.region-chip[data-region="global"] { background: var(--good-weak); color: var(--good); }
+.rank-sub .region-chip { padding: 1px 7px; }
+.pick-region { margin: 0 0 10px; }
+.assist-hero .region-chip, .top-box .region-chip { margin-left: 4px; }
+
+/* ── 미디어(그림·영상·음성) 행 ── */
+.rank-row.is-media .rank-open { padding-right: 12px; }
+.rank-row.is-media .rank-name-line { flex-wrap: nowrap; }
+.rank-row.is-media .rank-sub { row-gap: 2px; word-break: keep-all; }
+.rank-row.is-media .rank-metric { max-width: 46%; }
+.rank-row.is-media .rank-score { white-space: nowrap; }
+
+/* ── 비서 카테고리: 「무료로 시작」 카드 + 기준 칩 ── */
+.assist-hero {
+  grid-column: 1 / -1;
+  display: flex; flex-direction: column; gap: 2px; min-width: 0;
+  padding: 12px 14px; border-radius: 18px;
+  background: var(--card); border: 1px solid var(--line-soft);
+  text-align: left;
+}
+.assist-hero-title { font-size: var(--t-lg); font-weight: 700; letter-spacing: -0.01em; line-height: 1.25; }
+.assist-hero-sub { font-size: var(--t-sm); color: var(--sub); line-height: 1.35; overflow-wrap: anywhere; }
+.crit-chips { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
+.crit-chip {
+  font-size: var(--t-xs); font-weight: 600; color: var(--sub);
+  background: var(--card-2); padding: 5px 10px; border-radius: 999px; line-height: 1.25; white-space: nowrap;
+}
+
+/* ── 오늘 탭 카테고리 픽 카드 ── */
+.cat-pick .pick-reason { white-space: normal; overflow: visible; text-overflow: clip; }
+.cat-pick .pick-actions .btn-primary { min-height: 48px; }
+.cat-list { display: grid; grid-template-columns: 1fr; gap: 8px; margin: 0 16px; }
+.cat-block { margin: 18px 16px 0; }
+.cat-block .cat-list { margin: 0; }
+.cat-go-wrap { display: flex; justify-content: center; margin: 14px 16px 0; }
+.cat-go-wrap .btn-ghost { width: 100%; max-width: 320px; color: var(--accent-text); border-color: var(--line); }
+.cat-more-link { display: block; margin: 10px 16px 0; font-size: var(--t-xs); color: var(--sub); line-height: 1.5; }
+
+/* ── 상세 시트: 지원국 그리드 · 출처 ── */
+.region-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.flag-grid { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 10px; }
+.flag {
+  display: inline-grid; place-items: center;
+  width: 34px; height: 34px; border-radius: 8px;
+  background: var(--card-2); font-size: 1.067rem; line-height: 1; font-weight: 600;
+}
+.region-meta { font-size: var(--t-xs); color: var(--sub); line-height: 1.55; overflow-wrap: anywhere; }
+.region-meta b { color: var(--text); font-weight: 600; }
+.region-meta a { color: var(--accent-text); font-weight: 600; }
+.region-more-btn {
+  min-height: 44px; margin-top: 2px; padding: 0 12px;
+  border: 1px solid var(--line); border-radius: 12px; background: transparent;
+  color: var(--accent-text); font-size: var(--t-sm); font-weight: 600;
+}
+
+/* ── 상세 시트: 가격 티어 표 · 출처 링크 ── */
+.tier-table { width: 100%; border-collapse: collapse; font-size: var(--t-sm); }
+.tier-table td { padding: 7px 0; border-bottom: 1px solid var(--line-soft); vertical-align: top; }
+.tier-table td:first-child { color: var(--sub); width: 52%; padding-right: 10px; }
+.tier-table td:last-child { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.src-links { margin: 6px 0 0; padding: 0; list-style: none; font-size: var(--t-xs); color: var(--sub); line-height: 1.7; }
+.src-links a { color: var(--accent-text); font-weight: 600; overflow-wrap: anywhere; }
+.ms-sub-note { margin: 6px 0 0; font-size: var(--t-xs); color: var(--sub); line-height: 1.5; }
+
+/* ── 설정/시트 행 안의 카테고리(더보기) ── */
+.sheet-cat .lang-row-name { display: inline-flex; align-items: center; gap: 6px; }

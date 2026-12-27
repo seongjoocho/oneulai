@@ -1,7 +1,8 @@
 /* ============================================================
-   오늘의AI (OneulAI) v0.2 — app.js (순수 JS · 외부 라이브러리 0)
+   오늘의AI (OneulAI) v0.3 — app.js (순수 JS · 외부 라이브러리 0)
    데이터: ./data/feed.json (로컬) + GitHub feed/main 브랜치 raw 최신 비교 (원격) + localStorage 캐시 선렌더
    언어 4개(ko · en · ja · zh): 정적 i18n 사전(번역 API 0) — 피드의 ko/en 필드 + 앱 내 ja/zh 사전
+   v0.3: 카테고리 스위처(글·그림·영상·비서 + 더보기=음성·더빙) · 국가 사용 가능 상태 1칩 · 지원국 국기 그리드
    ============================================================ */
 
 const LS = {
@@ -11,6 +12,7 @@ const LS = {
   saved: 'oneulai.saved.v1',
   feed: 'oneulai.feed.v1',
   tab: 'oneulai.tab',
+  cat: 'oneulai.cat',
 };
 
 const FEED_URL_LOCAL = './data/feed.json';
@@ -25,13 +27,25 @@ const TOK_PER_10K_CHARS = { ko: 8000, en: 2500, ja: 8000, zh: 6000 };   // 1만 
 const TOK_PER_BOOK = 100000;                        // 장편소설 1권 ≈ 10만 토큰 어림
 
 const RANK_CHIPS = ['all', 'writing', 'coding', 'value', 'free'];
+
+/* v0.3 카테고리 — 스위처 한 줄 4칩(글·그림·영상·비서) + 더보기 시트 안에 음성·더빙 */
+const CATS = ['text', 'image', 'video', 'voice', 'assistant'];
+const CAT_MAIN = ['text', 'image', 'video', 'assistant'];
+const CAT_CHIPS = {
+  text: ['all', 'writing', 'coding', 'value', 'free'],
+  image: ['all', 'edit', 'value'],
+  video: ['all', 'i2v', 'edit', 'value'],
+  voice: ['all', 'free'],
+  assistant: ['all', 'free', 'mail', 'korean'],
+};
+const REGION_TTL_DAYS = 30;
 const ISSUE_KIND_LABEL = {
   news: { ko: '뉴스', en: 'News', ja: 'ニュース', zh: '新闻' },
   paper: { ko: '논문', en: 'Paper', ja: 'ペーパー', zh: '论文' },
 };
 const SRC_LABEL = { hn: 'Hacker News', hf: 'HF Paper', lobsters: 'Lobsters' };
 
-const SHEET_IDS = ['modelSheet', 'compareSheet', 'promptSheet', 'settingsSheet', 'langSheet'];
+const SHEET_IDS = ['modelSheet', 'compareSheet', 'promptSheet', 'settingsSheet', 'langSheet', 'catSheet'];
 
 /* ───────────── 4개 언어 사전 (ja · zh) ───────────── */
 /* AI 꿀팁 6장 — 제목 · 부제 · 프롬프트 본문 (ko/en 은 피드 tips 사용) */
@@ -129,6 +143,8 @@ const state = {
   themePref: 'system',
   fsPref: 'normal',
   tab: 'today',
+  cat: 'text',
+  catChip: { text: 'all', image: 'all', video: 'all', voice: 'all', assistant: 'all' },
   issueFilter: 'all',
   rankChip: 'all',
   rankLimit: 30,
@@ -138,10 +154,13 @@ const state = {
   openSheet: null,
   promptTipId: null,
   modelSheetId: null,
+  modelSheetCat: 'text',
 };
 
 let feed = null;
 let modelById = new Map();
+let mediaById = new Map();
+let assistantById = new Map();
 let issueById = new Map();
 let tipById = new Map();
 let offlineFromFetch = false;
@@ -264,6 +283,187 @@ function ctxText(ctx) {
   const reports = Math.max(1, Math.round(ctx / 10000));
   if (state.lang === 'ja') return ctx >= TOK_PER_BOOK ? `長編小説 約${n}冊` : `長いレポート 約${reports}本`;
   return ctx >= TOK_PER_BOOK ? `长篇小说约 ${n} 本` : `长报告约 ${reports} 篇`;
+}
+
+/* ───────────── v0.3 헬퍼: 단가 · 국가(지역) · 카테고리 라벨 ───────────── */
+function kstDateStr(ms = Date.now()) {
+  const d = new Date(ms + 9 * 3600 * 1000);
+  return d.toISOString().slice(0, 10);
+}
+function daysBetween(a, b) {
+  const pa = Date.parse(`${a}T00:00:00Z`);
+  const pb = Date.parse(`${b}T00:00:00Z`);
+  if (!Number.isFinite(pa) || !Number.isFinite(pb)) return null;
+  return Math.round((pb - pa) / 86400000);
+}
+/** 지원국 상태 판정 — collector/regions.mjs regionStatus 와 같은 규칙 (누락·30일 경과 → needs_check) */
+function resolveRegion(regionId) {
+  const r = regionId && feed && feed.regions ? feed.regions[regionId] : null;
+  if (!r || !r.sourceUrl || !r.verifiedAt) return { status: 'needs_check', reason: 'missing', days: null, region: r || null };
+  const age = daysBetween(r.verifiedAt, kstDateStr());
+  if (age == null) return { status: 'needs_check', reason: 'bad_date', days: null, region: r };
+  if (age > REGION_TTL_DAYS) return { status: 'needs_check', reason: 'stale', days: age, region: r };
+  if (r.korea === true) return { status: r.scope === 'global' ? 'global' : 'korea', reason: null, days: age, region: r };
+  if (r.korea === false) return { status: 'unavailable', reason: null, days: age, region: r };
+  return { status: 'needs_check', reason: 'unknown', days: age, region: r };
+}
+function regionLabel(status) {
+  if (status === 'korea') return `🇰🇷 ${L('한국 가능', 'Korea available', '韓国で利用可', '韩国可用')}`;
+  if (status === 'global') return `🌐 ${L('글로벌', 'Global', 'グローバル', '全球')}`;
+  if (status === 'unavailable') return L('한국 미지원', 'Not available in Korea', '韓国は対象外', '韩国不可用');
+  return L('공식 확인 필요', 'Check official', '公式確認が必要', '需查官方');
+}
+function regionChipHtml(status) {
+  const st = status || 'needs_check';
+  return `<span class="region-chip" data-region="${st}">${esc(regionLabel(st))}</span>`;
+}
+function flagEmoji(cc) {
+  const s = String(cc || '').toUpperCase();
+  if (!/^[A-Z]{2}$/.test(s)) return '';
+  return String.fromCodePoint(...[...s].map((c) => 0x1F1E6 + c.charCodeAt(0) - 65));
+}
+/** 글 모델 제공사 이름 → 공식 지원국 확인 3곳 */
+function providerRegionId(provider = '') {
+  const p = String(provider).toLowerCase();
+  if (p.includes('openai')) return 'openai';
+  if (p.includes('google')) return 'google';
+  if (p.includes('anthropic')) return 'anthropic';
+  return null;
+}
+function fmtUsdShort(usd) {
+  if (!(usd > 0)) return '$0';
+  if (usd < 0.01) return `$${Number(usd.toFixed(5))}`;
+  if (usd < 1) return `$${Number(usd.toFixed(3))}`;
+  return `$${Number(usd.toFixed(2))}`;
+}
+/** 원화 표시: 100원 이상 10원 단위 · 100원 미만 1원 단위 · 10원 미만 0.1원 단위 */
+function fmtKrwSmart(krw) {
+  if (!(krw > 0)) return L('무료', 'Free', '無料', '免费');
+  const f = (krw >= 100) ? Math.round(krw / 10) * 10 : (krw >= 10 ? Math.round(krw) : Math.round(krw * 10) / 10);
+  return `약 ${Number(f).toLocaleString('ko-KR')}원`;
+}
+/** 금액 한 조각 — ko 는 원(피드 환율), en·ja·zh 는 USD (추측 환율 없음) */
+function mediaMoney(usd) {
+  if (usd == null || !Number.isFinite(Number(usd))) return L('가격 미표기', 'No listed price', '価格表記なし', '未标注价格');
+  if (Number(usd) === 0) return L('무료', 'Free', '無料', '免费');
+  const rate = fxRate();
+  if (state.lang === 'ko' && rate) return fmtKrwSmart(Number(usd) * rate);
+  return state.lang === 'zh' ? `约${fmtUsdShort(Number(usd))}` : `~${fmtUsdShort(Number(usd))}`;
+}
+/** 그림 1장 — ko `그림 1장 약 45원` · en `~$0.03 / image` */
+function pricePerImageLine(usd) {
+  if (usd == null) return L('가격 미표기', 'No listed price', '価格表記なし', '未标注价格');
+  if (usd === 0) return L('무료', 'Free', '無料', '免费');
+  if (state.lang === 'ko') return `그림 1장 ${mediaMoney(usd)}`;
+  if (state.lang === 'en') return `~${fmtUsdShort(usd)} / image`;
+  if (state.lang === 'ja') return `画像1枚 約${fmtUsdShort(usd)}`;
+  return `图片每张 ${mediaMoney(usd)}`;
+}
+/** 영상 5초 — ko `영상 5초 약 1,640원` */
+function pricePer5sLine(usd5) {
+  if (usd5 == null) return L('가격 미표기', 'No listed price', '価格表記なし', '未标注价格');
+  if (usd5 === 0) return L('무료', 'Free', '無料', '免费');
+  if (state.lang === 'ko') return `영상 5초 ${mediaMoney(usd5)}`;
+  if (state.lang === 'en') return `~${fmtUsdShort(usd5)} / 5s`;
+  if (state.lang === 'ja') return `動画5秒 約${fmtUsdShort(usd5)}`;
+  return `视频 5 秒 ${mediaMoney(usd5)}`;
+}
+/** 더빙 1,000자 — ko `1,000자 약 20원` */
+function pricePer1kLine(usd) {
+  if (usd == null) return '—';
+  if (usd === 0) return L('무료', 'Free', '無料', '免费');
+  if (state.lang === 'ko') return `1,000자 ${mediaMoney(usd)}`;
+  if (state.lang === 'en') return `~${fmtUsdShort(usd)} / 1,000 chars`;
+  if (state.lang === 'ja') return `1,000字 約${fmtUsdShort(usd)}`;
+  return `1,000 字符 ${mediaMoney(usd)}`;
+}
+/** 더빙 1,000자 압축형 — 행 오른쪽 지표용 (ko `1,000자 약 17원` · en `~$0.013/1k`) */
+function pricePer1kCompact(usd) {
+  if (usd == null) return '—';
+  if (usd === 0) return L('무료', 'Free', '無料', '免费');
+  if (state.lang === 'ko') return `1,000자 ${mediaMoney(usd)}`;
+  return state.lang === 'en' ? `~${fmtUsdShort(usd)}/1k` : `${state.lang === 'ja' ? '1,000字 約' : '1,000字 约'}${fmtUsdShort(usd)}`;
+}
+/** 더빙 1분(약 300자) — ko `더빙 1분(약 300자) 약 6원` */
+function pricePerMinVoiceLine(usdMin) {
+  if (usdMin == null) return '—';
+  if (usdMin === 0) return L('무료', 'Free', '無料', '免费');
+  if (state.lang === 'ko') return `더빙 1분(약 300자) ${mediaMoney(usdMin)}`;
+  if (state.lang === 'en') return `~${fmtUsdShort(usdMin)} / min (≈300 chars)`;
+  if (state.lang === 'ja') return `吹替1分（約300字）約${fmtUsdShort(usdMin)}`;
+  return `配音 1 分钟（约 300 字）${mediaMoney(usdMin)}`;
+}
+function videoBasisText(m) {
+  if (!m) return '';
+  if (m.priceBasis) return L(`${m.priceBasis} 기준`, `based on ${m.priceBasis}`, `${m.priceBasis} 基準`, `${m.priceBasis} 基准`);
+  return L('해상도 미표기', 'resolution not listed', '解像度の表記なし', '未标注分辨率');
+}
+function catLabel(cat) {
+  return {
+    text: L('글', 'Text', '文章', '文本'),
+    image: L('그림', 'Image', '画像', '图片'),
+    video: L('영상', 'Video', '動画', '视频'),
+    assistant: L('비서', 'Assist', '秘書', '助手'),
+    voice: L('음성·더빙', 'Voice', '音声・吹替', '语音·配音'),
+  }[cat] || cat;
+}
+function catDesc(cat) {
+  return {
+    text: L('글 모델 랭킹 · 지능 지수와 1만 자 단가', 'Text model ranks · intelligence index & price per 10k chars', '文章モデルのランキング・知能指数と1万字単価', '文本模型排名 · 智能指数与每万字价格'),
+    image: L('그림 생성·편집 모델 · 1장 단가', 'Image generation & editing · price per image', '画像の生成・編集モデル・1枚の単価', '图像生成与编辑模型 · 每张价格'),
+    video: L('텍스트→영상 · 이미지→영상 · 5초 단가', 'Text-to-video & image-to-video · price per 5s', 'テキスト→動画・画像→動画・5秒の単価', '文生视频 · 图生视频 · 每 5 秒价格'),
+    voice: L('더빙(TTS) 1분(약 300자) · 1,000자 단가', 'Dubbing (TTS) per minute (≈300 chars) & per 1,000 chars', '吹替（TTS）1分（約300字）・1,000字の単価', '配音（TTS）每分钟（约 300 字）与每千字价格'),
+    assistant: L('무료로 시작하는 개인비서 AI · 기준 5가지', 'Personal assistants you can start free · five criteria', '無料で始められるパーソナルAI・5つの基準', '可免费开始的私人助手 AI · 5 项标准'),
+  }[cat] || '';
+}
+function capLabel(v) {
+  if (v === 'done') return L('된다', 'Yes', '対応', '支持');
+  if (v === 'limited') return L('제한 있음', 'Limited', '制限あり', '有限');
+  if (v === 'paid') return L('유료', 'Paid', '有料', '付费');
+  return L('공식 확인 필요', 'Check official', '公式確認が必要', '需查官方');
+}
+function platformsText(ps) {
+  if (!Array.isArray(ps) || !ps.length) return L('공식 확인 필요', 'Check official', '公式確認が必要', '需查官方');
+  const has = (k) => ps.includes(k);
+  const parts = [];
+  if (has('ios') || has('android')) parts.push(L('앱', 'App', 'アプリ', '应用'));
+  if (has('web')) parts.push(L('웹', 'Web', 'Web', '网页'));
+  if (has('desktop') || has('mac') || has('windows')) parts.push(L('PC', 'Desktop', 'PC', '电脑'));
+  return parts.join('·') || L('공식 확인 필요', 'Check official', '公式確認が必要', '需查官方');
+}
+/** 상세 시트: 사용 가능 국가 섹션 (상태 1칩 + 국기 그리드 + 출처·기준일) */
+function regionSectionHtml(regionId) {
+  const rs = resolveRegion(regionId);
+  const r = rs.region;
+  const head = `<h4 class="ms-h">${esc(L('사용 가능 국가', 'Available countries', '利用可能な国', '可用国家'))}</h4>`;
+  if (rs.status === 'needs_check' || rs.status === 'unavailable') {
+    let note;
+    if (rs.status === 'unavailable') note = L('공식 지원국 목록에 한국이 없어요.', 'Korea is not on the official supported list.', '公式のサポート国リストに韓国がありません。', '官方支持国家列表中没有韩国。');
+    else if (rs.reason === 'stale') note = L(`${r.verifiedAt} 기준 확인 후 ${rs.days}일이 지나 다시 확인이 필요해요.`, `Verified ${r.verifiedAt} — ${rs.days} days ago, needs a fresh check.`, `${r.verifiedAt} 基準の確認から${rs.days}日が経過し、再確認が必要です。`, `${r.verifiedAt} 确认后已过 ${rs.days} 天，需要重新确认。`);
+    else note = L('공식 지원국 페이지에서 확인하지 못했어요. 공식 사이트에서 직접 확인하세요.', "Couldn't confirm from the official supported-countries page — check the official site.", '公式のサポート国ページで確認できませんでした。公式サイトでご確認ください。', '未能从官方支持国家页面确认，请以官网为准。');
+    return `<div class="ms-section region-sec" data-region-sec data-region-id="${esc(regionId || '')}">
+      ${head}
+      <div class="region-line">${regionChipHtml(rs.status)}</div>
+      <p class="region-meta">${esc(note)}</p>
+      <p class="region-meta">${esc(L('공식 지원국 목록 기준 · 접속 위치 기준 아님', 'Based on official supported-country lists · not your connection location', '公式のサポート国リスト基準・接続場所基準ではありません', '以官方支持国家列表为准 · 非连接位置判断'))}</p>
+    </div>`;
+  }
+  const countries = Array.isArray(r.countries) ? r.countries : [];
+  const flag = (cc, extra) => `<span class="flag${extra ? ' is-extra' : ''}"${extra ? ' hidden' : ''} title="${esc(cc)}" aria-label="${esc(cc)}">${flagEmoji(cc)}</span>`;
+  const flagsHtml = countries.map((cc, i) => flag(cc, i >= 20)).join('');
+  const countText = r.scope === 'global'
+    ? L(`글로벌 · ${fmtInt(r.count)}개국·지역`, `Global · ${fmtInt(r.count)} countries & territories`, `グローバル・${fmtInt(r.count)}の国・地域`, `全球 · ${fmtInt(r.count)} 个国家与地区`)
+    : L(`지원국 ${r.count}개국`, `${r.count} countries`, `サポート国 ${r.count}か国`, `${r.count} 个支持国家`);
+  let host = r.sourceUrl;
+  try { const u = new URL(r.sourceUrl); host = u.hostname.replace(/^www\./, '') + u.pathname; } catch { /* 그대로 */ }
+  return `<div class="ms-section region-sec" data-region-sec data-region-id="${esc(regionId)}">
+    ${head}
+    <div class="region-line">${regionChipHtml(rs.status)}<span class="region-meta"><b>${esc(countText)}</b></span></div>
+    <div class="flag-grid">${flagsHtml}</div>
+    ${countries.length > 20 ? `<button class="region-more-btn" type="button" data-region-more="${esc(regionId)}" aria-expanded="false">${esc(L(`전체 ${r.count}개국 보기`, `Show all ${r.count}`, `全${r.count}か国を見る`, `查看全部 ${r.count} 个`))}</button>` : ''}
+    <p class="region-meta" style="margin-top:8px">${esc(L('기준일', 'Verified', '基準日', '确认日'))} ${esc(r.verifiedAt)} · <a class="meta-link" href="${esc(r.sourceUrl)}" target="_blank" rel="noopener noreferrer">${esc(host)} ↗</a></p>
+    <p class="region-meta">${esc(L('공식 지원국 목록 기준 · 접속 위치 기준 아님', 'Based on official supported-country lists · not your connection location', '公式のサポート国リスト基準・接続場所基準ではありません', '以官方支持国家列表为准 · 非连接位置判断'))}</p>
+  </div>`;
 }
 
 function relTime(ts) {
@@ -393,6 +593,7 @@ function setLang(lang, { persist = true } = {}) {
   render();
   if (state.openSheet === 'settingsSheet') renderSettingsSheet();
   if (state.openSheet === 'langSheet') renderLangSheet();
+  if (state.openSheet === 'catSheet') renderCatSheet();
   if (state.openSheet === 'modelSheet') renderModelSheet();
   if (state.openSheet === 'compareSheet') renderCompareSheet();
   if (state.openSheet === 'promptSheet') renderPromptSheet();
@@ -457,6 +658,14 @@ function applyFeedData(data, source = 'local') {
   modelById = new Map(feed.models.map((m) => [m.id, m]));
   issueById = new Map((feed.issues || []).map((it) => [it.id, it]));
   tipById = new Map((feed.tips || []).map((t) => [t.id, t]));
+  // v0.3 미디어(그림·영상·음성) · 비서 맵
+  mediaById = new Map();
+  const c = feed.categories || {};
+  const put = (cat, list) => { for (const it of Array.isArray(list) ? list : []) if (it && it.id) mediaById.set(it.id, { cat, item: it }); };
+  put('image', c.image?.models); put('image', c.image?.edit); put('image', c.image?.extra);
+  put('video', c.video?.models); put('video', c.video?.i2v); put('video', c.video?.edit); put('video', c.video?.extra);
+  put('voice', c.voice?.models);
+  assistantById = new Map((feed.assistants || []).map((a) => [a.id, a]));
   state.saved.models = state.saved.models.filter((id) => modelById.has(id));
   state.saved.issues = state.saved.issues.filter((id) => issueById.has(id));
   state.compare = state.compare.filter((id) => modelById.has(id));
@@ -505,10 +714,12 @@ function updateOfflineBanner() {
 function render() {
   applyStaticTexts();
   renderHeaderStat();
+  renderCatBar();
   renderPick();
   renderTips();
   renderIssues();
   renderChanges();
+  renderCatToday();
   renderTop3();
   renderRankChips();
   renderRankList();
@@ -628,6 +839,45 @@ function renderHeaderStat() {
         ? `免费 ${c.free} 个 · 截至 ${when} KST`
         : `${c.free} free · updated ${when} KST`;
   el.statLine.parentElement.setAttribute('title', `${titleBits} · ${feed.meta.attribution ? metaText(feed.meta.attribution) : ''}`);
+}
+
+/* ───────────── 렌더: 카테고리 스위처 (글 · 그림 · 영상 · 비서 + 더보기) ───────────── */
+function renderCatBar() {
+  if (!el.catBar) return;
+  const show = state.tab === 'today' || state.tab === 'rankings';
+  el.catBar.hidden = !show;
+  if (!show) return;
+  el.catBar.setAttribute('aria-label', L('카테고리', 'Category', 'カテゴリー', '分类'));
+  const voiceOn = state.cat === 'voice';
+  el.catBar.innerHTML = CAT_MAIN.map((cat) => {
+    const on = state.cat === cat;
+    return `<button class="cat-chip${on ? ' is-on' : ''}" type="button" role="tab" data-set-cat="${cat}" aria-selected="${on ? 'true' : 'false'}">${esc(catLabel(cat))}</button>`;
+  }).join('') + `<button class="cat-chip cat-more${voiceOn ? ' is-on' : ''}" type="button" id="catMoreBtn" data-cat-more="1" aria-haspopup="dialog" aria-selected="${voiceOn ? 'true' : 'false'}" title="${esc(L('카테고리 더보기', 'More categories', 'カテゴリをもっと', '更多分类'))}">${esc(voiceOn ? L('음성', 'Voice', '音声', '语音') : L('더보기', 'More', 'もっと', '更多'))}</button>`;
+}
+function renderCatSheet() {
+  if (!el.catSheetBody) return;
+  el.catSheetTitle.textContent = L('카테고리', 'Category', 'カテゴリー', '分类');
+  el.catSheetBody.innerHTML = CATS.map((cat) => {
+    const on = state.cat === cat;
+    return `<button class="lang-row${on ? ' is-on' : ''}" type="button" data-set-cat="${cat}" aria-pressed="${on ? 'true' : 'false'}">
+      <span class="lang-row-text"><span class="lang-row-name">${esc(catLabel(cat))}</span><span class="lang-row-sub">${esc(catDesc(cat))}</span></span>
+      <svg class="lang-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+    </button>`;
+  }).join('');
+}
+function openCatSheet() {
+  renderCatSheet();
+  openSheet('catSheet');
+}
+function setCat(cat) {
+  if (!CATS.includes(cat)) return;
+  state.cat = cat;
+  state.rankLimit = 30;
+  lsSet(LS.cat, cat);
+  renderCatBar();
+  render();
+  if (state.openSheet === 'catSheet') renderCatSheet();
+  if (state.tab === 'rankings') { try { window.scrollTo({ top: 0, left: 0, behavior: 'instant' }); } catch { window.scrollTo(0, 0); } }
 }
 
 /* ───────────── 렌더: ① 오늘 ───────────── */
@@ -790,6 +1040,119 @@ function renderChanges() {
   el.changesList.innerHTML = cards.join('');
 }
 
+/* ───────────── 렌더: ① 오늘 — 카테고리 연계 (그림·영상·음성·비서) ───────────── */
+function rankPos(n) { return L(`${n}위`, `#${n}`, `${n}位`, `第${n}名`); }
+function renderCatToday() {
+  if (!el.todayText || !el.catToday) return;
+  if (!feed || state.cat === 'text') {
+    el.todayText.hidden = false;
+    el.catToday.hidden = true;
+    el.catToday.innerHTML = '';
+    return;
+  }
+  el.todayText.hidden = true;
+  el.catToday.hidden = false;
+  el.catToday.innerHTML = state.cat === 'assistant' ? assistantTodayHtml() : mediaTodayHtml(state.cat);
+}
+
+function mediaTodayHtml(cat) {
+  const c = feed.categories && feed.categories[cat];
+  if (!c || !Array.isArray(c.models) || !c.models.length) {
+    return `<div class="block"><div class="change-empty">${esc(L('이 카테고리 데이터를 아직 불러오지 못했어요.', 'No data yet for this category.', 'このカテゴリのデータをまだ取得できていません。', '尚未获取该分类的数据。'))}</div></div>`;
+  }
+  const get = (id) => (id && mediaById.get(id) ? mediaById.get(id).item : null);
+  const pick = get(cat === 'voice' ? (c.top && c.top.value) : (c.top && c.top.quality)) || c.models[0];
+  const eyebrow = cat === 'image' ? L('오늘의 그림 픽', "Today's image pick", '今日の画像ピック', '今日图像精选')
+    : cat === 'video' ? L('오늘의 영상 픽', "Today's video pick", '今日の動画ピック', '今日视频精选')
+      : L('오늘의 음성·더빙 픽', "Today's voice pick", '今日の音声・吹替ピック', '今日语音·配音精选');
+  const signal = cat === 'voice' ? L('가성비 1등', 'Best value', 'コスパ1位', '性价比第一') : L('성능 1등', 'Best overall', '総合1位', '综合第一');
+  const name = pick.name;
+  const title = cat === 'image'
+    ? L(`오늘 그림 1등은 ${name}`, `Today's #1 image model: ${name}`, `今日の画像1位は${name}`, `今日图像第一是 ${name}`)
+    : cat === 'video'
+      ? L(`오늘 영상 1등은 ${name}`, `Today's #1 video model: ${name}`, `今日の動画1位は${name}`, `今日视频第一是 ${name}`)
+      : L(`오늘 가성비 더빙은 ${name}`, `Today's best-value dubbing: ${name}`, `今日のコスパ吹替は${name}`, `今日性价比配音是 ${name}`);
+  const bits = [];
+  if (cat === 'image') {
+    if (pick.elo != null) bits.push(`Elo ${pick.elo}${pick.rankLabel ? ` (AA ${rankPos(pick.rankLabel)})` : ''}`);
+    bits.push(pricePerImageLine(pick.priceUsd));
+    if (pick.lmarena) bits.push(`LMArena ${rankPos(pick.lmarena.rank)} (${fmtInt(pick.lmarena.votes)}${L('표', ' votes', '票', ' 票')})`);
+  } else if (cat === 'video') {
+    if (pick.elo != null) bits.push(`Elo ${pick.elo}${pick.rankLabel ? ` (AA ${rankPos(pick.rankLabel)})` : ''}`);
+    bits.push(`${pricePer5sLine(pick.pricePer5sUsd)} · ${videoBasisText(pick)}`);
+    if (pick.lmarena) bits.push(`LMArena ${rankPos(pick.lmarena.rank)} (${fmtInt(pick.lmarena.votes)}${L('표', ' votes', '票', ' 票')})`);
+  } else {
+    bits.push(pricePer1kLine(pick.per1kUsd));
+    bits.push(pricePerMinVoiceLine(pick.perMinUsd));
+    bits.push('Vercel AI Gateway');
+  }
+  const region = regionChipHtml(resolveRegion(pick.regionId).status);
+  const listHeading = cat === 'image' ? L('그림 인기 순위', 'Top image models', '画像の人気ランキング', '图像热门排名')
+    : cat === 'video' ? L('영상 인기 순위', 'Top video models', '動画の人気ランキング', '视频热门排名')
+      : L('음성·더빙 인기 순위', 'Top voice models', '音声・吹替の人気ランキング', '语音·配音热门排名');
+  const top5 = c.models.slice(0, 5);
+  return `
+    <article class="pick cat-pick" data-cat-pick="${cat}">
+      <div class="pick-top">
+        <span class="pick-eyebrow">${esc(eyebrow)}</span>
+        <span class="pick-signal">${esc(signal)}</span>
+      </div>
+      <h2 class="pick-title">${esc(title)}</h2>
+      <button class="pick-model" type="button" data-open-media="${cat}:${esc(pick.id)}">
+        <span class="pick-model-ico" aria-hidden="true">✦</span>
+        <span class="pick-model-text">
+          <strong class="pick-model-name">${esc(pick.name)}</strong>
+          <span class="pick-model-provider">${esc(pick.maker || '')}</span>
+        </span>
+      </button>
+      <p class="pick-reason">${esc(bits.filter(Boolean).join(' · '))}</p>
+      <p class="pick-region">${region}</p>
+      <div class="pick-actions">
+        <button class="btn-primary" type="button" data-open-media="${cat}:${esc(pick.id)}">${esc(L('자세히 보기', 'Details', '詳細を見る', '查看详情'))}</button>
+      </div>
+      <p class="pick-note">${esc(L('참고용 정보예요 · 최종 가격·조건은 각 공식 사이트에서 확인하세요.', 'For reference only · check official sites for final pricing and terms.', '参考情報です・最終的な価格・条件は各公式サイトでご確認ください。', '仅供参考 · 最终价格与条件请以各官方网站为准。'))}</p>
+    </article>
+    <div class="top3">${mediaTopHtml(cat).join('')}</div>
+    <section class="cat-block">
+      <div class="block-head">
+        <h2 class="block-title" style="font-size:var(--t-lg)">${esc(listHeading)}</h2>
+        <span class="block-sub">${esc(L(`상위 ${top5.length}개`, `Top ${top5.length}`, `上位${top5.length}件`, `前 ${top5.length} 名`))}</span>
+      </div>
+      <div class="cat-list">${top5.map((m, i) => mediaRowHtml(m, cat, i)).join('')}</div>
+    </section>
+    <div class="cat-go-wrap"><button class="btn-ghost" type="button" data-go-rank="1">${esc(L('전체 순위 보기 →', 'See full rankings →', '全ランキングを見る →', '查看完整排名 →'))}</button></div>`;
+}
+
+function assistantTodayHtml() {
+  const items = feed.assistants || [];
+  const show = items.slice(0, 4);
+  const free = items.filter(assistantVerifiedFree);
+  const names = free.slice(0, 3).map((a) => a.name).join(' · ');
+  return `
+    <article class="pick cat-pick" data-cat-pick="assistant">
+      <div class="pick-top">
+        <span class="pick-eyebrow">${esc(L('오늘의 비서 픽', "Today's assistant pick", '今日のパーソナルAIピック', '今日助手精选'))}</span>
+        <span class="pick-signal">${esc(L('무료로 시작', 'Start free', '無料で始める', '免费开始'))}</span>
+      </div>
+      <h2 class="pick-title">${esc(L('무료로 시작할 수 있는 개인비서 AI', 'Personal assistants you can start free', '無料で始められるパーソナルAI', '可以免费开始的私人助手 AI'))}</h2>
+      <p class="pick-reason">${esc(names)}</p>
+      ${critChipsHtml()}
+      <div class="pick-actions">
+        <button class="btn-primary" type="button" data-go-rank="1">${esc(L('비서 전체 보기', 'See all assistants', 'パーソナルAIをすべて見る', '查看全部助手'))}</button>
+      </div>
+      <p class="pick-note">${esc(L('공식 페이지에서 확인한 사실만 · 점수·순위 없음 · 확인하지 못한 값은 공식 확인 필요', 'Only officially confirmed facts · no scores or ranks · unconfirmed values say Check official', '公式ページで確認した事実のみ・スコアや順位なし・確認できない値は公式確認が必要', '仅官方页面确认的事实 · 无评分与排名 · 未确认值标注需查官方'))}</p>
+    </article>
+    <div class="top3">${assistantHeroHtml()}</div>
+    <section class="cat-block">
+      <div class="block-head">
+        <h2 class="block-title" style="font-size:var(--t-lg)">${esc(L('개인비서 AI', 'Personal AI assistants', 'パーソナルAI', '私人助手 AI'))}</h2>
+        <span class="block-sub">${esc(L(`${show.length}개 서비스`, `${show.length} services`, `${show.length}サービス`, `${show.length} 个服务`))}</span>
+      </div>
+      <div class="cat-list">${show.map((a, i) => assistantRowHtml(a, i)).join('')}</div>
+    </section>
+    <div class="cat-go-wrap"><button class="btn-ghost" type="button" data-go-rank="1">${esc(L('전체 순위 보기 →', 'See full rankings →', '全ランキングを見る →', '查看完整排名 →'))}</button></div>`;
+}
+
 /* ───────────── 렌더: ② 순위 ───────────── */
 function topBoxHtml(kind, modelId, label) {
   const m = modelById.get(modelId);
@@ -814,15 +1177,151 @@ function topBoxHtml(kind, modelId, label) {
 
 function renderTop3() {
   if (!feed) return;
-  const t = feed.meta.top || {};
-  el.top3.innerHTML = [
-    topBoxHtml('overall', t.overall, L('성능 1등', 'Best overall', '総合1位', '综合第一')),
-    topBoxHtml('value', t.value, L('가성비 1등', 'Best value', 'コスパ1位', '性价比第一')),
-    topBoxHtml('free', t.free, L('무료 1등', 'Best free', '無料1位', '免费第一')),
-  ].join('');
+  if (state.cat === 'text') {
+    const t = feed.meta.top || {};
+    el.top3.innerHTML = [
+      topBoxHtml('overall', t.overall, L('성능 1등', 'Best overall', '総合1位', '综合第一')),
+      topBoxHtml('value', t.value, L('가성비 1등', 'Best value', 'コスパ1位', '性价比第一')),
+      topBoxHtml('free', t.free, L('무료 1등', 'Best free', '無料1位', '免费第一')),
+    ].join('');
+    return;
+  }
+  if (state.cat === 'assistant') {
+    el.top3.innerHTML = assistantHeroHtml() + critChipsHtml();
+    return;
+  }
+  el.top3.innerHTML = mediaTopHtml(state.cat).join('');
+}
+
+function mediaTopHtml(cat) {
+  const c = feed.categories && feed.categories[cat];
+  if (!c) return [];
+  const get = (id) => (id && mediaById.get(id) ? mediaById.get(id).item : null);
+  if (cat === 'image') {
+    const q = get(c.top && c.top.quality);
+    const v = get(c.top && c.top.value);
+    const e = get(c.editTop && c.editTop.quality);
+    return [
+      q ? mediaTopBox('overall', 'image', q, L('성능 1등', 'Best overall', '総合1位', '综合第一')) : '',
+      v ? mediaTopBox('value', 'image', v, L('가성비 1등', 'Best value', 'コスパ1位', '性价比第一')) : '',
+      e ? mediaTopBox('edit', 'image', e, L('편집 1등', 'Best editing', '編集1位', '编辑第一')) : '',
+    ];
+  }
+  if (cat === 'video') {
+    const q = get(c.top && c.top.quality);
+    const v = get(c.top && c.top.value);
+    const e = get(c.i2vTop && c.i2vTop.quality);
+    return [
+      q ? mediaTopBox('overall', 'video', q, L('성능 1등', 'Best overall', '総合1位', '综合第一')) : '',
+      v ? mediaTopBox('value', 'video', v, L('가성비 1등', 'Best value', 'コスパ1位', '性价比第一')) : '',
+      e ? mediaTopBox('i2v', 'video', e, L('이미지→영상 1등', 'Best image-to-video', '画像→動画1位', '图生视频第一')) : '',
+    ];
+  }
+  // voice — Elo 없음: 가성비(유료 최저가) + 무료 1등
+  const v = get(c.top && c.top.value);
+  const f = get(c.top && c.top.free);
+  return [
+    v ? mediaTopBox('overall', 'voice', v, L('가성비 1등', 'Best value', 'コスパ1位', '性价比第一')) : '',
+    f ? mediaTopBox('free', 'voice', f, L('무료 1등', 'Best free', '無料1位', '免费第一')) : '',
+  ];
+}
+
+function mediaTopBox(kind, cat, m, label) {
+  if (!m) return '';
+  let metric = '';
+  const full = kind === 'overall';
+  if (cat === 'image') {
+    metric = (full && m.elo != null) ? `${pricePerImageLine(m.priceUsd)} · Elo ${m.elo}` : pricePerImageLine(m.priceUsd);
+  } else if (cat === 'video') {
+    metric = (full && m.elo != null) ? `${pricePer5sLine(m.pricePer5sUsd)} · Elo ${m.elo}` : pricePer5sLine(m.pricePer5sUsd);
+  } else if (m.free) {
+    metric = L('무료 · 가격표 $0', 'Free · $0 price', '無料・価格表 $0', '免费 · 价格表 $0');
+  } else {
+    metric = `${pricePer1kLine(m.per1kUsd)} · ${L('1분', 'per min', '1分', '每分钟')} ${mediaMoney(m.perMinUsd)}`;
+  }
+  return `
+    <button class="top-box" type="button" data-box="${kind}" data-open-media="${cat}:${esc(m.id)}" aria-label="${esc(m.name)} ${esc(L('상세 보기', 'details', '詳細を見る', '查看详情'))}">
+      <span class="top-box-head"><span class="top-label">${esc(label)}</span><span class="top-provider">${esc(m.maker || '')}</span></span>
+      <span class="top-name">${esc(m.name)}</span>
+      <span class="top-metric">${esc(metric)}</span>
+    </button>`;
+}
+
+function assistantVerifiedFree(a) {
+  return a && (a.priceStatus === 'verified' || a.priceStatus === 'verified_free');
+}
+function assistantHeroHtml() {
+  const items = feed.assistants || [];
+  const free = items.filter(assistantVerifiedFree);
+  const names = free.slice(0, 3).map((a) => a.name).join(' · ');
+  return `<div class="assist-hero" data-box="free">
+      <span class="top-box-head"><span class="top-label">${esc(L('무료로 시작', 'Start free', '無料で始める', '免费开始'))}</span></span>
+      <span class="assist-hero-title">${esc(L(`${free.length}개 서비스는 무료 플랜이 있어요`, `${free.length} services have a free plan`, `${free.length}サービスは無料プランがあります`, `${free.length} 个服务提供免费套餐`))}</span>
+      <span class="assist-hero-sub">${esc(names)}${free.length > 3 ? ' …' : ''}</span>
+    </div>`;
+}
+function critChipsHtml() {
+  const items = [
+    L('어디서 (앱·웹·PC)', 'Where (app·web·desktop)', 'どこで（アプリ・Web・PC）', '在哪用（应用·网页·电脑）'),
+    L('메일·일정 처리', 'Mail & calendar', 'メール・予定の処理', '邮件与日程处理'),
+    L('무료 범위', 'Free tier', '無料の範囲', '免费范围'),
+    L('월 시작가', 'Monthly from', '月額の開始価格', '月费起步'),
+    L('한국어', 'Korean', '韓国語', '韩语'),
+  ];
+  return `<div class="crit-chips" role="list" aria-label="${esc(L('비교 기준', 'Comparison criteria', '比較の基準', '对比标准'))}">${items.map((x) => `<span class="crit-chip" role="listitem">${esc(x)}</span>`).join('')}</div>`;
+}
+
+function catChipLabels(cat) {
+  const common = { all: L('전체', 'All', 'すべて', '全部'), value: L('가성비', 'Best value', 'コスパ', '性价比'), free: L('무료', 'Free', '無料', '免费'), edit: L('편집', 'Editing', '編集', '编辑') };
+  if (cat === 'image') return common;
+  if (cat === 'video') return { ...common, i2v: L('이미지→영상', 'Image→video', '画像→動画', '图生视频') };
+  if (cat === 'voice') return { all: common.all, free: common.free };
+  if (cat === 'assistant') return {
+    all: common.all,
+    free: L('무료로 시작', 'Starts free', '無料で始める', '免费开始'),
+    mail: L('메일·일정 연동', 'Mail & calendar', 'メール・予定連携', '邮件日历连接'),
+    korean: L('한국어', 'Korean', '韓国語', '韩语'),
+  };
+  return common;
+}
+function catMetricNote(cat, chip) {
+  if (cat === 'image') {
+    if (chip === 'edit') return L('편집 순위 = Artificial Analysis 이미지 편집 Elo · 단가 = AA 장당 가격', 'Editing = Artificial Analysis image-editing Elo · price = AA per image', '編集 = Artificial Analysis 画像編集 Elo・単価 = AAの1枚あたり価格', '编辑 = Artificial Analysis 图像编辑 Elo · 单价 = AA 每张价格');
+    if (chip === 'value') return L('가성비 = 1장 단가가 낮은 순 (같으면 Elo 높은 쪽) · 해상도는 확인된 경우만 표기', 'Best value = lowest price per image (tie: higher Elo) · resolution shown when known', 'コスパ = 1枚単価が安い順（同じならEloが高い方）・解像度は確認できた場合のみ', '性价比 = 每张单价从低到高（相同则 Elo 高者优先）· 仅在确认时标注分辨率');
+    return L('그림 순위 = Artificial Analysis 텍스트→이미지 Elo · 단가 = AA 1,000장당 가격을 1장으로 환산', 'Image ranking = Artificial Analysis text-to-image Elo · price = AA per 1,000 images converted to one image', '画像ランキング = Artificial Analysis テキスト→画像 Elo・単価 = AAの1,000枚価格を1枚に換算', '图像排名 = Artificial Analysis 文生图 Elo · 单价 = AA 每千张价格折算为每张');
+  }
+  if (cat === 'video') {
+    if (chip === 'i2v') return L('이미지→영상 순위 = Artificial Analysis 이미지→영상 Elo · 단가 = AA 분당 가격을 5초로 환산', 'Image-to-video = Artificial Analysis image-to-video Elo · price = AA per minute converted to 5 seconds', '画像→動画 = Artificial Analysis 画像→動画 Elo・単価 = AAの分単価を5秒に換算', '图生视频 = Artificial Analysis 图生视频 Elo · 单价 = AA 每分钟价格折算为 5 秒');
+    if (chip === 'edit') return L('편집 순위 = Artificial Analysis 영상 편집 Elo · 단가 = AA 분당 가격을 5초로 환산', 'Editing = Artificial Analysis video-editing Elo · price = AA per minute converted to 5 seconds', '編集 = Artificial Analysis 動画編集 Elo・単価 = AAの分単価を5秒に換算', '编辑 = Artificial Analysis 视频编辑 Elo · 单价 = AA 每分钟价格折算为 5 秒');
+    if (chip === 'value') return L('가성비 = 영상 5초 단가가 낮은 순 (같으면 Elo 높은 쪽) · 해상도는 확인된 경우만 표기', 'Best value = lowest price per 5s (tie: higher Elo) · resolution shown when known', 'コスパ = 動画5秒単価が安い順（同じならEloが高い方）・解像度は確認できた場合のみ', '性价比 = 每 5 秒单价从低到高（相同则 Elo 高者优先）· 仅在确认时标注分辨率');
+    return L('영상 순위 = Artificial Analysis 텍스트→영상 Elo · 단가 = AA 분당 가격을 5초로 환산 · 해상도는 확인된 경우만 표기', 'Video ranking = Artificial Analysis text-to-video Elo · price = AA per minute converted to 5 seconds · resolution shown when known', '動画ランキング = Artificial Analysis テキスト→動画 Elo・単価 = AAの分単価を5秒に換算・解像度は確認できた場合のみ', '视频排名 = Artificial Analysis 文生视频 Elo · 单价 = AA 每分钟价格折算为 5 秒 · 仅在确认时标注分辨率');
+  }
+  if (cat === 'voice') {
+    if (chip === 'free') return L('무료 = Vercel AI Gateway 가격표 기준 $0 (입력·자당 0)', 'Free = $0 in the Vercel AI Gateway price list (input and per character)', '無料 = Vercel AI Gateway の価格表で $0（入力・1文字あたり 0）', '免费 = 以 Vercel AI Gateway 价格表为准 $0（输入与每字符 0）');
+    return L('단가 = Vercel AI Gateway 공개 가격표 기준 (자당 USD) · 1분 = 약 300자 가정 · 성능 순위 없음(가격 순)', 'Price = Vercel AI Gateway public price list (USD per character) · 1 min ≈ 300 chars · no quality score (sorted by price)', '単価 = Vercel AI Gateway 公開価格表基準（1文字あたり USD）・1分 = 約300字と仮定・性能順位なし（価格順）', '单价 = 以 Vercel AI Gateway 公开价格表为准（每字符 USD）· 1 分钟 ≈ 300 字 · 无性能评分（按价格排序）');
+  }
+  if (cat === 'assistant') {
+    if (chip === 'free') return L('무료로 시작 = 공식 요금 페이지에서 무료 플랜을 확인한 서비스', 'Starts free = services with a free plan confirmed on the official pricing page', '無料で始める = 公式料金ページで無料プランを確認したサービス', '免费开始 = 在官方价格页确认有免费套餐的服务');
+    if (chip === 'mail') return L('메일·일정 연동 = 공식 문서에서 확인된 Gmail·캘린더 연결 (된다 / 유료 / 제한 있음)', 'Mail & calendar = Gmail / Calendar connections confirmed in official docs (Yes / Paid / Limited)', 'メール・予定連携 = 公式資料で確認した Gmail・カレンダー連携（対応 / 有料 / 制限あり）', '邮件日历连接 = 官方文档确认的 Gmail、日历连接（支持 / 付费 / 有限）');
+    if (chip === 'korean') return L('한국어 = 공식 앱·서비스에서 한국어를 확인한 경우', 'Korean = Korean confirmed in the official app or service', '韓国語 = 公式アプリ・サービスで韓国語を確認した場合', '韩语 = 在官方应用或服务中确认支持韩语');
+    return L('공식 페이지에서 확인한 사실만 표시해요 · 확인하지 못한 값은 공식 확인 필요 · 점수·순위를 지어내지 않아요', 'Only facts confirmed on official pages · unconfirmed values say Check official · no invented scores or ranks', '公式ページで確認した事実のみ・確認できない値は公式確認が必要・スコアや順位の捏造なし', '仅显示官方页面确认的事实 · 未确认的值标注需查官方 · 不编造评分或排名');
+  }
+  return '';
 }
 
 function renderRankChips() {
+  if (state.cat !== 'text') {
+    const cat = state.cat;
+    const chips = CAT_CHIPS[cat] || ['all'];
+    const cur = state.catChip[cat] || 'all';
+    const labels = catChipLabels(cat);
+    el.rankChips.innerHTML = chips.map((key) => {
+      const on = key === cur;
+      return `<button class="chip${on ? ' is-on' : ''}" type="button" role="tab" data-rank-chip="${key}" aria-selected="${on ? 'true' : 'false'}">${esc(labels[key] || key)}</button>`;
+    }).join('');
+    el.rankMetricNote.textContent = catMetricNote(cat, cur);
+    return;
+  }
   const labels = {
     all: L('전체', 'All', 'すべて', '全部'),
     writing: L('글쓰기', 'Writing', '文章作成', '写作'),
@@ -874,6 +1373,9 @@ function metricFor(m, chip) {
 
 function renderRankList() {
   if (!feed) return;
+  if (state.cat === 'assistant') { renderAssistantRankList(); return; }
+  if (state.cat !== 'text') { renderMediaRankList(state.cat); return; }
+  el.rankHeading.textContent = L('AI 순위', 'AI Rankings', 'AIランキング', 'AI 排名');
   const chip = state.rankChip;
   const ids = feed.rankings[chip] || [];
   const shown = ids.slice(0, state.rankLimit);
@@ -907,6 +1409,164 @@ function renderRankList() {
   el.rankMore.hidden = rest <= 0;
   el.rankMore.textContent = L(`더 보기 (${rest})`, `Show more (${rest})`, `もっと見る (${rest})`, `查看更多 (${rest})`);
   el.rankNote.textContent = `${L('출처', 'Source', '出典', '来源')}: OpenRouter · Artificial Analysis · Design Arena · ${L('기준', 'as of', '基準', '截至')} ${feed.meta.dateKst}`;
+}
+
+/* ───────────── v0.3 렌더: 그림·영상·음성 순위 · 비서 순위 ───────────── */
+function mediaListFor(cat, chip) {
+  const c = (feed.categories && feed.categories[cat]) || {};
+  const models = Array.isArray(c.models) ? c.models : [];
+  if (cat === 'image') {
+    if (chip === 'edit') return Array.isArray(c.edit) ? c.edit : [];
+    if (chip === 'value') return models.filter((m) => m.priceUsd > 0 && m.elo != null).sort((a, b) => (a.priceUsd - b.priceUsd) || (b.elo - a.elo));
+    return [...models, ...(Array.isArray(c.extra) ? c.extra : [])];
+  }
+  if (cat === 'video') {
+    if (chip === 'i2v') return Array.isArray(c.i2v) ? c.i2v : [];
+    if (chip === 'edit') return Array.isArray(c.edit) ? c.edit : [];
+    if (chip === 'value') return models.filter((m) => m.pricePer5sUsd > 0 && m.elo != null).sort((a, b) => (a.pricePer5sUsd - b.pricePer5sUsd) || (b.elo - a.elo));
+    return [...models, ...(Array.isArray(c.extra) ? c.extra : [])];
+  }
+  if (chip === 'free') return models.filter((m) => m.free);
+  return models;
+}
+
+function subLineHtml(regionHtml, parts) {
+  const segs = [regionHtml, ...parts.filter(Boolean).map(esc)];
+  return segs.join('<span class="dot-sep">·</span>');
+}
+
+function mediaRowHtml(m, cat, idx) {
+  const region = regionChipHtml(resolveRegion(m.regionId).status);
+  const subParts = [];
+  let score = '';
+  let scoreSub = '';
+  if (cat === 'image') {
+    if (m.elo != null) {
+      subParts.push(m.maker, pricePerImageLine(m.priceUsd));
+      score = `Elo ${m.elo}`;
+      scoreSub = m.rankLabel ? L(`AA ${m.rankLabel}위`, `AA #${m.rankLabel}`, `AA ${m.rankLabel}位`, `AA 第${m.rankLabel}名`) : '';
+    } else {
+      subParts.push(m.maker, L('Gateway 추가 모델', 'Gateway-only model', 'Gateway追加モデル', 'Gateway 新增模型'));
+      score = mediaMoney(m.priceUsd);
+      scoreSub = L('그림 1장', 'per image', '画像1枚', '每张');
+    }
+  } else if (cat === 'video') {
+    if (m.elo != null) {
+      subParts.push(m.maker, pricePer5sLine(m.pricePer5sUsd), videoBasisText(m));
+      score = `Elo ${m.elo}`;
+      scoreSub = m.rankLabel ? L(`AA ${m.rankLabel}위`, `AA #${m.rankLabel}`, `AA ${m.rankLabel}位`, `AA 第${m.rankLabel}名`) : '';
+    } else {
+      subParts.push(m.maker, videoBasisText(m), 'Gateway');
+      score = mediaMoney(m.pricePer5sUsd);
+      scoreSub = L('영상 5초', 'per 5s', '動画5秒', '每 5 秒');
+    }
+  } else if (m.free) {
+    subParts.push(m.maker, L('무료 (가격표 $0)', 'Free ($0 price)', '無料（価格表 $0）', '免费（价格表 $0）'));
+    score = L('무료', 'Free', '無料', '免费');
+    scoreSub = L('1,000자 기준', 'per 1,000 chars', '1,000字基準', '按千字符');
+  } else {
+    subParts.push(m.maker, pricePerMinVoiceLine(m.perMinUsd));
+    score = pricePer1kCompact(m.per1kUsd);
+    scoreSub = 'Gateway';
+  }
+  return `
+      <div class="rank-row is-media" role="listitem" data-media-id="${esc(m.id)}">
+        <button class="rank-open" type="button" data-open-media="${cat}:${esc(m.id)}" aria-label="${esc(m.name)} ${esc(L('상세 보기', 'details', '詳細を見る', '查看详情'))}">
+          <span class="rank-no${idx < 3 ? ' is-top' : ''}">${idx + 1}</span>
+          <span class="rank-main">
+            <span class="rank-name-line"><span class="rank-name">${esc(m.name)}</span></span>
+            <span class="rank-sub">${subLineHtml(region, subParts)}</span>
+          </span>
+          <span class="rank-metric">
+            <span class="rank-score">${esc(score)}</span>
+            ${scoreSub ? `<span class="rank-score-sub">${esc(scoreSub)}</span>` : ''}
+          </span>
+        </button>
+      </div>`;
+}
+
+function renderMediaRankList(cat) {
+  const chip = state.catChip[cat] || 'all';
+  const list = mediaListFor(cat, chip);
+  const headings = {
+    image: L('그림 AI 순위', 'Image AI rankings', '画像AIランキング', '图像 AI 排名'),
+    video: L('영상 AI 순위', 'Video AI rankings', '動画AIランキング', '视频 AI 排名'),
+    voice: L('음성·더빙 AI 순위', 'Voice & dubbing ranks', '音声・吹替ランキング', '语音·配音排名'),
+  };
+  el.rankHeading.textContent = headings[cat] || '';
+  el.rankSub.textContent = L(`${list.length}개 모델`, `${list.length} models`, `${list.length}モデル`, `${list.length} 个模型`);
+  const shown = list.slice(0, state.rankLimit);
+  el.rankList.innerHTML = shown.map((m, idx) => mediaRowHtml(m, cat, idx)).join('');
+  const rest = list.length - shown.length;
+  el.rankMore.hidden = rest <= 0;
+  el.rankMore.textContent = L(`더 보기 (${rest})`, `Show more (${rest})`, `もっと見る (${rest})`, `查看更多 (${rest})`);
+  const sourceLine = cat === 'voice'
+    ? L('출처: Vercel AI Gateway 공개 가격표 · 성능 점수 없음 (가격 순)', 'Source: Vercel AI Gateway public price list · no quality score (sorted by price)', '出典: Vercel AI Gateway 公開価格表・性能スコアなし（価格順）', '来源：Vercel AI Gateway 公开价格表 · 无性能评分（按价格排序）')
+    : L('출처: Artificial Analysis · LMArena (Hugging Face) · Vercel AI Gateway', 'Sources: Artificial Analysis · LMArena (Hugging Face) · Vercel AI Gateway', '出典: Artificial Analysis · LMArena (Hugging Face) · Vercel AI Gateway', '来源：Artificial Analysis · LMArena (Hugging Face) · Vercel AI Gateway');
+  el.rankNote.textContent = `${sourceLine} · ${L('기준', 'as of', '基準', '截至')} ${feed.meta.dateKst}`;
+}
+
+function assistantListFor(chip) {
+  const all = feed.assistants || [];
+  if (chip === 'free') return all.filter(assistantVerifiedFree);
+  if (chip === 'mail') return all.filter((a) => a.capabilities && (a.capabilities.mail === 'done' || a.capabilities.mail === 'paid' || a.capabilities.mail === 'limited'));
+  if (chip === 'korean') return all.filter((a) => a.korean === true);
+  return all;
+}
+function assistantPaidShort(usd) {
+  if (usd == null) return '';
+  if (state.lang === 'ko') {
+    const rate = fxRate();
+    return `월 $${usd}${rate ? ` (${fmtKrwSmart(usd * rate)}~)` : '~'}`;
+  }
+  if (state.lang === 'en') return `$${usd}/mo+`;
+  if (state.lang === 'ja') return `月$${usd}〜`;
+  return `每月 $${usd} 起`;
+}
+function assistantRowHtml(a, idx) {
+  const region = regionChipHtml(resolveRegion(a.regionId).status);
+  const mail = a.capabilities && a.capabilities.mail ? a.capabilities.mail : 'unknown';
+  const subParts = [
+    platformsText(a.platforms),
+    `${L('메일·일정', 'Mail·calendar', 'メール・予定', '邮件·日历')}: ${capLabel(mail)}`,
+  ];
+  let rightMain;
+  let rightSub = '';
+  if (a.priceStatus === 'needs_check' || (!assistantVerifiedFree(a))) {
+    rightMain = L('공식 확인 필요', 'Check official', '公式確認が必要', '需查官方');
+  } else if (a.paidFromUsd == null) {
+    rightMain = L('무료로 시작', 'Start free', '無料で始める', '免费开始');
+    rightSub = L('유료 플랜 없음', 'No paid plan', '有料プランなし', '无付费套餐');
+  } else {
+    rightMain = L('무료로 시작', 'Start free', '無料で始める', '免费开始');
+    rightSub = assistantPaidShort(a.paidFromUsd);
+  }
+  return `
+      <div class="rank-row is-media" role="listitem" data-assistant-id="${esc(a.id)}">
+        <button class="rank-open" type="button" data-open-assistant="${esc(a.id)}" aria-label="${esc(a.name)} ${esc(L('상세 보기', 'details', '詳細を見る', '查看详情'))}">
+          <span class="rank-no${idx < 3 ? ' is-top' : ''}">${idx + 1}</span>
+          <span class="rank-main">
+            <span class="rank-name-line"><span class="rank-name">${esc(a.name)}</span></span>
+            <span class="rank-sub">${subLineHtml(region, subParts)}</span>
+          </span>
+          <span class="rank-metric">
+            <span class="rank-score">${esc(rightMain)}</span>
+            ${rightSub ? `<span class="rank-score-sub">${esc(rightSub)}</span>` : ''}
+          </span>
+        </button>
+      </div>`;
+}
+function renderAssistantRankList() {
+  const chip = state.catChip.assistant || 'all';
+  const list = assistantListFor(chip);
+  el.rankHeading.textContent = L('개인비서 AI', 'Personal AI assistants', 'パーソナルAI', '私人助手 AI');
+  el.rankSub.textContent = L(`${list.length}개 서비스`, `${list.length} services`, `${list.length}サービス`, `${list.length} 个服务`);
+  const shown = list.slice(0, state.rankLimit);
+  el.rankList.innerHTML = shown.map((a, idx) => assistantRowHtml(a, idx)).join('');
+  const rest = list.length - shown.length;
+  el.rankMore.hidden = rest <= 0;
+  el.rankMore.textContent = L(`더 보기 (${rest})`, `Show more (${rest})`, `もっと見る (${rest})`, `查看更多 (${rest})`);
+  el.rankNote.textContent = L('출처: 각 공식 요금·기능 페이지 (미국 USD 기준으로 확인) · 원화는 환율 환산 참고치이며 결제는 달러 기준이에요 · 확인하지 못한 값은 공식 확인 필요.', 'Source: official pricing and feature pages (checked in US USD) · KRW figures are converted for reference only; billing is in USD · unconfirmed values say Check official.', '出典: 各公式の料金・機能ページ（米国USD基準で確認）・円換算は参考値で請求はUSD基準です・確認できない値は公式確認が必要。', '来源：各官方价格与功能页面（按美国 USD 确认）· 韩元为汇率换算参考值，结算以美元为准 · 未确认的值标注需查官方。');
 }
 
 /* ───────────── 렌더: ③ 무료·가격 ───────────── */
@@ -1052,7 +1712,7 @@ function renderFooter() {
   el.footer.innerHTML = `
     <p><b>${esc(L('출처', 'Sources', '出典', '来源'))}</b> · ${esc(a)} (${esc(L('기준', 'as of', '基準', '截至'))} ${esc(feed.meta.dateKst)})</p>
     <p>${esc(d)}</p>
-    <p>${esc(L('오늘의AI (OneulAI) v0.2 — 로그인 없이 10초, 오늘 쓸 AI 1개와 무료·최저가 변화.', 'OneulAI v0.2 — a 10-second daily AI snapshot. No login needed.', 'OneulAI v0.2 — ログイン不要・10秒で今日使うAIと無料・最安値の変化を。', 'OneulAI v0.2 — 无需登录，10 秒了解今天该用的 AI 与免费·最低价变化。'))}</p>`;
+    <p>${esc(L('오늘의AI (OneulAI) v0.3 — 로그인 없이 10초, 오늘 쓸 AI 1개와 무료·최저가 변화.', 'OneulAI v0.3 — a 10-second daily AI snapshot. No login needed.', 'OneulAI v0.3 — ログイン不要・10秒で今日使うAIと無料・最安値の変化を。', 'OneulAI v0.3 — 无需登录，10 秒了解今天该用的 AI 与免费·最低价变化。'))}</p>`;
 }
 
 function renderCompareBar() {
@@ -1074,6 +1734,7 @@ function setTab(tab, { persist = true } = {}) {
   });
   // 탭을 바꿀 때는 부드러운 스크롤 없이 즉시 맨 위로 (CSS scroll-behavior:smooth 를 'instant' 로 덮어쓴다)
   try { window.scrollTo({ top: 0, left: 0, behavior: 'instant' }); } catch { window.scrollTo(0, 0); }
+  renderCatBar();
   if (state.tab === 'saved') renderSaved();
   if (state.tab === 'free') renderFreeSearch();
 }
@@ -1156,6 +1817,8 @@ function specRow(label, value) {
 }
 
 function renderModelSheet() {
+  if (state.modelSheetCat === 'assistant') { renderAssistantSheet(); return; }
+  if (state.modelSheetCat && state.modelSheetCat !== 'text') { renderMediaSheet(state.modelSheetCat); return; }
   const m = modelById.get(state.modelSheetId);
   if (!m) return;
   const saved = state.saved.models.includes(m.id);
@@ -1228,7 +1891,177 @@ function renderModelSheet() {
       <table class="spec-table">${scoreRows}${daRows}</table>
     </div>` : ''}
     ${m.v != null ? `<p class="cmp-note">${esc(L('가성비 점수 = 지능 지수 ÷ 평균 $/1M (자체 계산): ', 'Value score = intelligence ÷ blended $/1M (our own calculation): ', 'コスパスコア = 知能指数 ÷ 平均 $/1M（独自計算）: ', '性价比得分 = 智能指数 ÷ 平均 $/1M（自行计算）：'))}${m.v}</p>` : ''}
+    ${regionSectionHtml(providerRegionId(m.p))}
     <p class="cmp-note">${esc(fxNote)}<br>${esc(L('출처: OpenRouter 공개 API · Artificial Analysis · Design Arena · 기준 ', 'Sources: OpenRouter public API · Artificial Analysis · Design Arena · as of ', '出典: OpenRouter 公開 API · Artificial Analysis · Design Arena · 基準 ', '来源：OpenRouter 公开 API · Artificial Analysis · Design Arena · 截至 '))}${esc(feed.meta.dateKst)}</p>`;
+}
+
+/* ───────────── v0.3 상세 시트: 그림·영상·음성 모델 ───────────── */
+function fmtSlugTier(t) {
+  const bits = [t.size || t.resolution || '', t.quality || '', t.mode || '', t.audio === true ? L('오디오', 'audio', '音声', '音频') : (t.audio === false ? L('무음성', 'no audio', '音声なし', '无音频') : '')].filter(Boolean);
+  return bits.join(' · ');
+}
+function tierTableHtml(cat, gateway) {
+  if (!gateway) return '';
+  const rows = [];
+  if (cat === 'image' && Array.isArray(gateway.tiers)) {
+    for (const t of gateway.tiers.slice(0, 10)) {
+      rows.push(`<tr><td>${esc(fmtSlugTier(t))}</td><td>${esc(mediaMoney(t.usd))} (${esc(fmtUsdShort(t.usd))})</td></tr>`);
+    }
+  }
+  if (cat === 'video' && Array.isArray(gateway.tiers)) {
+    for (const t of gateway.tiers.slice(0, 10)) {
+      rows.push(`<tr><td>${esc(fmtSlugTier(t))}</td><td>${esc(mediaMoney(t.usdPerSecond * 5))} / 5s (${esc(fmtUsdShort(t.usdPerSecond))}/s)</td></tr>`);
+    }
+  }
+  if (!rows.length) return '';
+  const more = (cat === 'image' ? gateway.tiers.length : gateway.tiers.length) > 10 ? `<p class="ms-sub-note">${esc(L('해상도·품질별 티어가 더 있어요 — Gateway에서 전체를 볼 수 있어요.', 'More resolution/quality tiers exist — see the Gateway for all.', '解像度・品質別のティアが他にもあります — Gateway で全件確認できます。', '还有更多分辨率与质量档位 — 可在 Gateway 查看全部。'))}</p>` : '';
+  return `<table class="tier-table">${rows.join('')}</table>${more}`;
+}
+
+function renderMediaSheet(cat) {
+  const hit = mediaById.get(state.modelSheetId);
+  const m = hit && hit.cat === cat ? hit.item : null;
+  if (!m) return;
+  el.modelSheetTitle.textContent = m.name;
+  const gw = m.gateway || null;
+  const region = resolveRegion(m.regionId);
+  const isVoice = cat === 'voice';
+  const isVideo = cat === 'video';
+  // ── 큰 숫자 3칸 ──
+  const big = [];
+  if (isVoice) {
+    big.push([L('1,000자', 'Per 1,000 chars', '1,000字', '每千字符'), m.free ? L('무료', 'Free', '無料', '免费') : mediaMoney(m.per1kUsd)]);
+    big.push([L('더빙 1분(약 300자)', 'Per minute (≈300 chars)', '吹替1分（約300字）', '配音每分钟（约 300 字）'), m.free ? L('무료', 'Free', '無料', '免费') : mediaMoney(m.perMinUsd)]);
+    big.push([L('제공사', 'Maker', '提供元', '提供方'), m.maker || '—']);
+  } else {
+    big.push([L('성능 Elo', 'Quality Elo', '性能 Elo', '性能 Elo'), m.elo != null ? `Elo ${m.elo}` : '—']);
+    big.push(isVideo ? [L('영상 5초', 'Per 5 seconds', '動画5秒', '每 5 秒'), mediaMoney(m.pricePer5sUsd)] : [L('그림 1장', 'Per image', '画像1枚', '每张图片'), mediaMoney(m.priceUsd)]);
+    big.push([L('LMArena 투표', 'LMArena votes', 'LMArena 票', 'LMArena 票数'), m.lmarena ? `${rankPos(m.lmarena.rank)} · ${fmtInt(m.lmarena.votes)}` : '—']);
+  }
+  // ── 쉬운 가격 안내 ──
+  const priceRows = [];
+  if (isVoice) {
+    priceRows.push(specRow(L('1,000자', '1,000 chars', '1,000字', '1,000 字符'), m.free ? L('무료 (가격표 $0)', 'Free ($0 price)', '無料（価格表 $0）', '免费（价格表 $0）') : `${mediaMoney(m.per1kUsd)} (${fmtUsdShort(m.per1kUsd)} / 1,000자)`));
+    priceRows.push(specRow(L('더빙 1분(약 300자)', 'Per minute (≈300 chars)', '吹替1分（約300字）', '配音每分钟（约 300 字）'), m.free ? L('무료', 'Free', '無料', '免费') : mediaMoney(m.perMinUsd)));
+    priceRows.push(specRow(L('자당 단가', 'Per character', '1文字あたり', '每字符'), `$${m.perCharUsd}`));
+    priceRows.push(specRow(L('모델 ID (Gateway)', 'Gateway model ID', 'モデルID（Gateway）', 'Gateway 模型 ID'), m.gatewayId || m.id));
+  } else if (isVideo) {
+    priceRows.push(specRow(L('영상 5초 (Artificial Analysis)', '5 seconds (Artificial Analysis)', '動画5秒（Artificial Analysis）', '视频 5 秒（Artificial Analysis）'), `${mediaMoney(m.pricePer5sUsd)} · ${videoBasisText(m)}${m.priceRaw ? ` · ${m.priceRaw}` : ''}`));
+    if (m.pricePer5sUsd != null) priceRows.push(specRow(L('영상 10초 (같은 기준)', '10 seconds (same basis)', '動画10秒（同じ基準）', '视频 10 秒（同一基准）'), mediaMoney(m.pricePer5sUsd * 2)));
+    if (gw && gw.pricePer5sUsd != null) priceRows.push(specRow(L('Gateway 최저가 (해상도 기준)', 'Gateway lowest tier', 'Gateway 最安（解像度基準）', 'Gateway 最低档（含分辨率）'), `${mediaMoney(gw.pricePer5sUsd)} / 5초 · ${gw.priceBasis || '—'}`));
+  } else {
+    priceRows.push(specRow(L('그림 1장 (Artificial Analysis)', 'Per image (Artificial Analysis)', '画像1枚（Artificial Analysis）', '每张图片（Artificial Analysis）'), m.priceUsd == null ? L('가격 미표기', 'No listed price', '価格表記なし', '未标注价格') : `${mediaMoney(m.priceUsd)}${m.priceRaw ? ` · ${m.priceRaw}` : ''}`));
+    if (m.elo != null) priceRows.push(specRow(L('기준 해상도 (AA 표)', 'Resolution basis (AA)', '解像度の基準（AA表）', '分辨率基准（AA 表）'), m.priceBasis ? m.priceBasis : L('해상도 미표기', 'not listed', '表記なし', '未标注')));
+    if (gw && gw.priceUsd != null) priceRows.push(specRow(L('Gateway 기본 단가', 'Gateway base price', 'Gateway 基本単価', 'Gateway 基础单价'), `${mediaMoney(gw.priceUsd)} (${fmtUsdShort(gw.priceUsd)} / 장)`));
+    if (gw && gw.priceUsd == null && gw.tiers && gw.tiers.length) priceRows.push(specRow(L('Gateway 최저가 (해상도 기준)', 'Gateway lowest tier', 'Gateway 最安（解像度基準）', 'Gateway 最低档（含分辨率）'), `${mediaMoney(Math.min(...gw.tiers.map((t) => t.usd)))} · ${fmtSlugTier(gw.tiers.reduce((a, b) => (b.usd < a.usd ? b : a)))}`));
+  }
+  // ── 기능 (영상) ──
+  const featRows = [];
+  if (isVideo && gw) {
+    if (Array.isArray(gw.resolutions) && gw.resolutions.length) featRows.push(specRow(L('해상도', 'Resolutions', '解像度', '分辨率'), gw.resolutions.join(' · ')));
+    if (Array.isArray(gw.durations) && gw.durations.length) featRows.push(specRow(L('길이', 'Duration', '長さ', '时长'), `${gw.durations[0]}~${gw.durations[1]}${L('초', 's', '秒', ' 秒')}`));
+    if (gw.audio) featRows.push(specRow(L('오디오 동반', 'Audio', '音声', '音频'), capLabel('done')));
+    if (Array.isArray(gw.aspectRatios) && gw.aspectRatios.length) featRows.push(specRow(L('화면 비율', 'Aspect ratios', 'アスペクト比', '画面比例'), gw.aspectRatios.join(' · ')));
+    if (Array.isArray(gw.tokenTiers) && gw.tokenTiers.length && !gw.tiers.length) featRows.push(specRow(L('Gateway 과금 방식', 'Gateway billing', 'Gateway 課金方式', 'Gateway 计费方式'), L('토큰 과금 — 초당 단가는 공식 확인 필요', 'Token-based — check official for per-second price', 'トークン課金 — 秒単価は公式確認が必要', '按词元计费 — 每秒单价需查官方')));
+  }
+  if (!isVoice && Array.isArray(gw?.inMod) && gw.inMod.length) featRows.push(specRow(L('입력 형식', 'Input types', '入力形式', '输入类型'), gw.inMod.join(' · ')));
+  // ── 순위·스펙 ──
+  const rankRows = [];
+  if (!isVoice) {
+    if (m.elo != null) rankRows.push(specRow('Artificial Analysis Elo', `${m.elo}${m.eloCi ? ` (±${Math.round((m.eloCi[1] - m.eloCi[0]) / 2)})` : ''} · ${rankPos(m.rankLabel || m.rank)}`));
+    if (m.samples != null) rankRows.push(specRow(L('AA 표본', 'AA samples', 'AA サンプル数', 'AA 样本数'), fmtInt(m.samples)));
+    if (m.lmarena) rankRows.push(specRow('LMArena', `${rankPos(m.lmarena.rank)} · ${fmtInt(m.lmarena.rating)} · ${fmtInt(m.lmarena.votes)}${L('표', ' votes', '票', ' 票')}${m.lmarena.publishDate ? ` (${m.lmarena.publishDate})` : ''}`));
+    rankRows.push(specRow(L('출시', 'Released', 'リリース', '发布'), m.released || '—'));
+    rankRows.push(specRow(L('모델 ID', 'Model ID', 'モデルID', '模型 ID'), m.id));
+    if (m.gatewayId) rankRows.push(specRow('Gateway ID', m.gatewayId));
+  } else {
+    if (m.released) rankRows.push(specRow(L('출시', 'Released', 'リリース', '发布'), m.released));
+  }
+  const sourceLabel = isVoice ? L('Vercel AI Gateway 가격표 보기 ↗', 'Open Vercel AI Gateway ↗', 'Vercel AI Gateway 価格表を見る ↗', '查看 Vercel AI Gateway ↗')
+    : (isVideo || cat === 'image') ? L('Artificial Analysis 리더보드 보기 ↗', 'Open Artificial Analysis leaderboard ↗', 'Artificial Analysis リーダーボードを見る ↗', '查看 Artificial Analysis 榜单 ↗') : '';
+  const sourceLinks = [];
+  if (!isVoice) {
+    sourceLinks.push(`<li><a href="${esc(m.url)}" target="_blank" rel="noopener noreferrer">Artificial Analysis ↗</a></li>`);
+    if (m.lmarena) sourceLinks.push(`<li><a href="https://huggingface.co/datasets/lmarena-ai/leaderboard-dataset" target="_blank" rel="noopener noreferrer">LMArena dataset (Hugging Face) ↗</a></li>`);
+  }
+  sourceLinks.push(`<li><a href="https://ai-gateway.vercel.sh/v1/models" target="_blank" rel="noopener noreferrer">Vercel AI Gateway /v1/models ↗</a></li>`);
+
+  el.modelSheetBody.innerHTML = `
+    <div class="ms-hero">
+      <span class="ms-provider">${esc(m.maker || '')}${m.released ? ` · ${esc(String(m.released))}` : ''}</span>
+      <h3 class="ms-name">${esc(m.name)}</h3>
+      ${m.desc ? `<p class="ms-desc">${esc(m.desc)}</p>` : ''}
+    </div>
+    <div class="ms-big">
+      ${big.map(([k, v]) => `<div class="ms-big-item"><div class="ms-big-k">${esc(k)}</div><div class="ms-big-v">${esc(v)}</div></div>`).join('')}
+    </div>
+    <div class="ms-actions">
+      <a class="btn-primary" href="${esc(isVoice ? 'https://ai-gateway.vercel.sh/v1/models' : m.url)}" target="_blank" rel="noopener noreferrer">${esc(sourceLabel)}</a>
+    </div>
+    <div class="ms-section">
+      <h4 class="ms-h">${esc(L('쉬운 가격 안내', 'Price in plain words', 'やさしい料金の説明', '白话价格说明'))}</h4>
+      <table class="spec-table">${priceRows.join('')}</table>
+      ${tierTableHtml(cat, gw)}
+      <p class="ms-sub-note">${esc(isVoice
+        ? L('Vercel AI Gateway 공개 가격표 기준 · 1분 = 약 300자 가정 · 실제 결제는 각 제공사 요금 페이지 기준이에요.', 'Vercel AI Gateway public price list · 1 min ≈ 300 chars assumption · actual billing follows each provider\'s pricing page.', 'Vercel AI Gateway 公開価格表基準・1分 = 約300字と仮定・実際の請求は各提供元の料金ページ基準です。', '以 Vercel AI Gateway 公开价格表为准 · 1 分钟 ≈ 300 字假设 · 实际结算以各提供方价格页为准。')
+        : L('같은 모델도 해상도·품질·출처에 따라 단가가 달라요. 참고용이며 최종 가격은 공식 사이트에서 확인하세요.', 'Even for the same model, prices differ by resolution, quality and source. For reference only — check official sites for final prices.', '同じモデルでも解像度・品質・出典により単価が異なります。参考情報で、最終価格は公式サイトでご確認ください。', '同一模型的价格也会随分辨率、质量与来源不同而变化。仅供参考，最终价格请以官网为准。'))}</p>
+    </div>
+    ${featRows.length ? `<div class="ms-section">\n      <h4 class="ms-h">${esc(L('기능', 'Features', '機能', '功能'))}</h4>\n      <table class="spec-table">${featRows.join('')}</table>\n    </div>` : ''}
+    ${rankRows.length ? `<div class="ms-section">\n      <h4 class="ms-h">${esc(L('순위 · 상세 스펙', 'Ranking & specs', '順位・詳細スペック', '排名与详细规格'))}</h4>\n      <table class="spec-table">${rankRows.join('')}</table>\n    </div>` : ''}
+    ${regionSectionHtml(m.regionId)}
+    <div class="ms-section">
+      <h4 class="ms-h">${esc(L('출처', 'Sources', '出典', '来源'))}</h4>
+      <ul class="src-links">${sourceLinks.join('')}</ul>
+      <p class="ms-sub-note">${esc(L('기준', 'As of', '基準', '截至'))} ${esc(feed.meta.dateKst)} · ${esc(L('참고용 정보예요 — 최종 가격·조건은 각 공식 사이트에서 확인하세요.', 'Reference only — check official sites for final pricing and terms.', '参考情報です — 最終価格・条件は各公式サイトでご確認ください。', '仅供参考 — 最终价格与条件请以各官方网站为准。'))}</p>
+    </div>`;
+}
+
+/* ───────────── v0.3 상세 시트: 개인비서 AI ───────────── */
+function renderAssistantSheet() {
+  const a = assistantById.get(state.modelSheetId);
+  if (!a) return;
+  el.modelSheetTitle.textContent = a.name;
+  const cap = a.capabilities || {};
+  const freeLabel = a.freeLabel ? (a.freeLabel[state.lang] || a.freeLabel.en || a.freeLabel.ko) : null;
+  const paidNote = a.paidNote ? (a.paidNote[state.lang] || a.paidNote.en || a.paidNote.ko) : null;
+  const verifiedPrice = assistantVerifiedFree(a);
+  const rows = [];
+  rows.push(specRow(L('어디서 (앱·웹·PC)', 'Where (app·web·desktop)', 'どこで（アプリ・Web・PC）', '在哪用（应用·网页·电脑）'), platformsText(a.platforms)));
+  rows.push(specRow(L('메일·일정 처리', 'Mail & calendar', 'メール・予定の処理', '邮件与日程处理'), capLabel(cap.mail || 'unknown')));
+  rows.push(specRow(L('대화·검색', 'Chat & search', '会話・検索', '对话与搜索'), `${capLabel(cap.chat || 'unknown')} · ${capLabel(cap.search || 'unknown')}`));
+  rows.push(specRow(L('무료 범위', 'Free tier', '無料の範囲', '免费范围'), freeLabel || L('공식 확인 필요', 'Check official', '公式確認が必要', '需查官方')));
+  rows.push(specRow(L('월 시작가', 'From / month', '月額の開始価格', '月费起步'), verifiedPrice && a.paidFromUsd != null ? assistantPaidShort(a.paidFromUsd) : (verifiedPrice ? L('무료 (유료 플랜 없음)', 'Free (no paid plan)', '無料（有料プランなし）', '免费（无付费套餐）') : L('공식 확인 필요', 'Check official', '公式確認が必要', '需查官方'))));
+  if (Array.isArray(a.paidPlans) && a.paidPlans.length) rows.push(specRow(L('플랜 (USD/월)', 'Plans (USD/mo)', 'プラン（USD/月）', '套餐（USD/月）'), a.paidPlans.map((p) => `${p.name} $${p.usd}${p.usd >= 100 && p.name === 'Pro' && a.id === 'chatgpt' ? '~' : ''}`).join(' · ')));
+  if (paidNote) rows.push(specRow(L('요금 메모', 'Pricing note', '料金メモ', '价格备注'), paidNote));
+  rows.push(specRow(L('한국어', 'Korean', '韓国語', '韩语'), a.korean === true ? capLabel('done') : capLabel(null)));
+  rows.push(specRow(L('가격 확인', 'Price check', '価格確認', '价格确认'), verifiedPrice ? L(`${a.currency} · 미국 페이지 · ${a.verifiedAt} 확인`, `${a.currency} · US page · checked ${a.verifiedAt}`, `${a.currency}・米国ページ・${a.verifiedAt}確認`, `${a.currency} · 美国页面 · ${a.verifiedAt} 确认`) : L('공식 확인 필요', 'Check official', '公式確認が必要', '需查官方')));
+  const src = (Array.isArray(a.sources) && a.sources.length ? a.sources : [{ name: { ko: '공식 페이지', en: 'Official page', ja: '公式ページ', zh: '官方页面' }, url: a.sourceUrl }])
+    .map((s) => { const nm = s.name ? (s.name[state.lang] || s.name.en || s.name.ko) : 'link'; return `<li><a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(nm)} ↗</a></li>`; }).join('');
+  el.modelSheetBody.innerHTML = `
+    <div class="ms-hero">
+      <span class="ms-provider">${esc(a.maker || '')}</span>
+      <h3 class="ms-name">${esc(a.name)}</h3>
+      <p class="ms-desc">${esc(a.desc ? (a.desc[state.lang] || a.desc.en || a.desc.ko) : '')}</p>
+    </div>
+    <div class="ms-big">
+      <div class="ms-big-item"><div class="ms-big-k">${esc(L('무료로 시작', 'Start free', '無料で始める', '免费开始'))}</div><div class="ms-big-v">${esc(verifiedPrice ? L('된다', 'Yes', '対応', '支持') : L('공식 확인 필요', 'Check official', '公式確認が必要', '需查官方'))}</div></div>
+      <div class="ms-big-item"><div class="ms-big-k">${esc(L('월 시작가', 'From / month', '月額の開始価格', '月费起步'))}</div><div class="ms-big-v">${esc(verifiedPrice ? (a.paidFromUsd != null ? `$${a.paidFromUsd}~` : L('무료', 'Free', '無料', '免费')) : '—')}</div></div>
+      <div class="ms-big-item"><div class="ms-big-k">${esc(L('메일·일정', 'Mail·calendar', 'メール・予定', '邮件·日历'))}</div><div class="ms-big-v">${esc(capLabel(cap.mail || 'unknown'))}</div></div>
+    </div>
+    <div class="ms-actions">
+      <a class="btn-primary" href="${esc(a.sourceUrl)}" target="_blank" rel="noopener noreferrer">${esc(L('공식 페이지에서 보기', 'Open official page', '公式ページを見る', '查看官方页面'))}</a>
+    </div>
+    <div class="ms-section">
+      <h4 class="ms-h">${esc(L('비교 기준 (공식 확인 사실만)', 'Criteria (officially confirmed facts only)', '比較基準（公式確認の事実のみ）', '对比标准（仅官方确认事实）'))}</h4>
+      <table class="spec-table">${rows.join('')}</table>
+      <p class="ms-sub-note">${esc(L('가격은 미국 지역 공식 페이지의 USD 기준이며 원화는 환율 환산 참고치예요 · 결제 통화·한국 가격은 공식 확인 필요 · 점수·순위는 없음', 'Prices are USD from the US official page; KRW figures are converted for reference only · billing currency and Korea pricing need an official check · no scores or ranks.', '価格は米国ページのUSD基準で、円換算は参考値です・請求通貨・韓国価格は公式確認が必要・スコアや順位はありません', '价格为美国官方页面的 USD；韩元仅为汇率换算参考值 · 结算货币与韩国价格需查官方 · 无评分与排名。'))}</p>
+    </div>
+    ${regionSectionHtml(a.regionId)}
+    <div class="ms-section">
+      <h4 class="ms-h">${esc(L('출처', 'Sources', '出典', '来源'))}</h4>
+      <ul class="src-links">${src}</ul>
+      <p class="ms-sub-note">${esc(L('기준일', 'Verified', '基準日', '确认日'))} ${esc(a.verifiedAt)}</p>
+    </div>`;
 }
 
 function renderCompareSheet() {
@@ -1332,7 +2165,7 @@ function renderSettingsSheet() {
     </button>
     <button class="btn-ghost set-danger" type="button" id="setClearSaved">${esc(L('저장한 모델·이슈 비우기', 'Clear saved models & issues', '保存したモデル・トピックを削除', '清空收藏的模型和热点'))}</button>
     <div class="set-about">
-      <p><b>${esc(L('오늘의AI (OneulAI)', 'OneulAI', 'OneulAI', 'OneulAI'))}</b> · v0.2</p>
+      <p><b>${esc(L('오늘의AI (OneulAI)', 'OneulAI', 'OneulAI', 'OneulAI'))}</b> · v0.3</p>
       <p>${esc(L('로그인 없이 10초, 오늘 쓸 AI 1개와 무료·최저가 변화를 알려 주는 AI 스냅샷.', "Your 10-second daily AI snapshot — today's pick, free models and price drops.", 'ログイン不要・10秒で、今日使うAI1つと無料・最安値の変化を伝えるAIスナップショット。', '无需登录，10 秒了解今天该用的 AI 与免费·最低价变化的 AI 快照。'))}</p>
       <p><b>${esc(L('데이터 출처', 'Sources', 'データ出典', '数据来源'))}</b> · ${esc(srcs || '—')}</p>
       ${fx ? `<p>${esc(`1 USD = ₩${fmtInt(fx.usdKrw)} (${fx.date}, ECB)`)}</p>` : ''}
@@ -1517,7 +2350,7 @@ function closeSheet(id, vy = 0) {
     if (state.openSheet === id) state.openSheet = null;
     unlockBodyScroll();
     renderCompareBar();
-    if (id === 'modelSheet') state.modelSheetId = null;
+    if (id === 'modelSheet') { state.modelSheetId = null; state.modelSheetCat = 'text'; }
     if (lastFocus && document.contains(lastFocus)) { try { lastFocus.focus({ preventScroll: true }); } catch { /* 무시 */ } }
     lastFocus = null;
   }, () => {
@@ -1527,6 +2360,21 @@ function closeSheet(id, vy = 0) {
 
 function openModelSheet(id) {
   if (!modelById.has(id)) return;
+  state.modelSheetCat = 'text';
+  state.modelSheetId = id;
+  renderModelSheet();
+  openSheet('modelSheet');
+}
+function openMediaSheet(cat, id) {
+  if (!mediaById.has(id)) return;
+  state.modelSheetCat = cat;
+  state.modelSheetId = id;
+  renderModelSheet();
+  openSheet('modelSheet');
+}
+function openAssistantSheet(id) {
+  if (!assistantById.has(id)) return;
+  state.modelSheetCat = 'assistant';
   state.modelSheetId = id;
   renderModelSheet();
   openSheet('modelSheet');
@@ -1670,7 +2518,7 @@ function bindSheetDrag() {
 }
 
 /* ───────────── apple-design: pointerdown 즉시 눌림 피드백 ───────────── */
-const PRESS_FEEDBACK_SEL = 'button, a, [role="button"], [role="tab"], .rank-row, .issue-item, .tip-card, .free-row, .change-card, .top-box, .pick-model, .pick-prompt-text';
+const PRESS_FEEDBACK_SEL = 'button, a, [role="button"], [role="tab"], .cat-chip, .rank-row, .issue-item, .tip-card, .free-row, .change-card, .top-box, .pick-model, .pick-prompt-text';
 function bindPressFeedback() {
   let pressed = null;
   const clear = () => {
@@ -1732,6 +2580,39 @@ function bindEvents() {
     const tabBtn = t.closest('#tabbar [data-tab]');
     if (tabBtn) { setTab(tabBtn.dataset.tab); return; }
 
+    // v0.3 카테고리 스위처 · 더보기 시트
+    const catBtn = t.closest('[data-set-cat]');
+    if (catBtn) {
+      const fromSheet = !!catBtn.closest('#catSheet');
+      setCat(catBtn.dataset.setCat);
+      if (fromSheet) closeSheet('catSheet', 0);
+      return;
+    }
+    if (t.closest('[data-cat-more]')) { openCatSheet(); return; }
+    if (t.closest('[data-go-rank]')) { setTab('rankings'); return; }
+
+    // v0.3 지원국 국기 그리드 «전체 보기»
+    const regMore = t.closest('[data-region-more]');
+    if (regMore) {
+      const sec = regMore.closest('[data-region-sec]');
+      const show = regMore.getAttribute('aria-expanded') !== 'true';
+      $$('.flag.is-extra', sec).forEach((f) => { f.hidden = !show; });
+      regMore.setAttribute('aria-expanded', show ? 'true' : 'false');
+      const rr = resolveRegion(regMore.dataset.regionMore).region;
+      regMore.textContent = show ? L('접기', 'Show less', '折りたたむ', '收起') : L(`전체 ${rr ? rr.count : ''}개국 보기`, `Show all ${rr ? rr.count : ''}`, `全${rr ? rr.count : ''}か国を見る`, `查看全部 ${rr ? rr.count : ''} 个`);
+      return;
+    }
+
+    // v0.3 미디어 · 비서 열기 (상세 시트)
+    const openMedia = t.closest('[data-open-media]');
+    if (openMedia) {
+      const [mcat, mid] = String(openMedia.dataset.openMedia).split(':');
+      if (mcat && mid) openMediaSheet(mcat, mid);
+      return;
+    }
+    const openAssistant = t.closest('[data-open-assistant]');
+    if (openAssistant) { openAssistantSheet(openAssistant.dataset.openAssistant); return; }
+
     // 언어 버튼 (헤더 지구본) / 설정 (헤더 톱니)
     if (t.closest('#langBtn')) { openLangSheet(); return; }
     if (t.closest('#settingsBtn')) { openSettingsSheet(); return; }
@@ -1767,9 +2648,16 @@ function bindEvents() {
     const saveIssue = t.closest('[data-save-issue]');
     if (saveIssue) { e.preventDefault(); toggleSavedIssue(saveIssue.dataset.saveIssue); return; }
 
-    // 순위 칩
+    // 순위 칩 — 글 카테고리는 기존 state.rankChip · 나머지는 카테고리별 catChip
     const rChip = t.closest('[data-rank-chip]');
-    if (rChip) { state.rankChip = rChip.dataset.rankChip; state.rankLimit = 30; renderRankChips(); renderRankList(); return; }
+    if (rChip) {
+      if (state.cat === 'text') state.rankChip = rChip.dataset.rankChip;
+      else state.catChip[state.cat] = rChip.dataset.rankChip;
+      state.rankLimit = 30;
+      renderRankChips();
+      renderRankList();
+      return;
+    }
     if (t.closest('#rankMore')) { state.rankLimit += 30; renderRankList(); return; }
 
     // 비교 담기
@@ -1842,6 +2730,7 @@ function cacheEls() {
     'modelSheet', 'modelSheetTitle', 'modelSheetBody', 'compareSheet', 'compareTitle', 'compareSheetBody',
     'promptSheet', 'promptSheetTitle', 'promptSheetBody', 'settingsSheet', 'settingsTitle', 'settingsSheetBody',
     'langSheet', 'langSheetTitle', 'langSheetBody',
+    'catBar', 'todayText', 'catToday', 'catSheet', 'catSheetTitle', 'catSheetBody',
   ];
   for (const id of ids) el[id] = document.getElementById(id);
   el.settingsTitle = document.getElementById('settingsSheetTitle');
@@ -1867,6 +2756,9 @@ function loadPrefs() {
   }
   const lastTab = lsGet(LS.tab, null);
   if (['today', 'rankings', 'free', 'saved'].includes(lastTab)) state.tab = lastTab;
+
+  const savedCat = lsGet(LS.cat, null);
+  if (CATS.includes(savedCat)) state.cat = savedCat;
 }
 
 function applyDeepLinks() {
@@ -1881,6 +2773,8 @@ function applyDeepLinks() {
   if (['small', 'normal', 'large'].includes(fs)) state.fsPref = fs;
   const tab = get('tab');
   if (['today', 'rankings', 'free', 'saved'].includes(tab)) state.tab = tab;
+  const cat = get('cat');
+  if (CATS.includes(cat)) { state.cat = cat; lsSet(LS.cat, cat); }
 }
 
 async function init() {

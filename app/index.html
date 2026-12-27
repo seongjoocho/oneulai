@@ -28,7 +28,7 @@
   <link rel="icon" href="./icons/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
   <link rel="preload" href="./fonts/PretendardVariable.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="./css/styles.css?v=020">
+  <link rel="stylesheet" href="./css/styles.css?v=030">
 </head>
 <body>
   <div class="app" id="app">
@@ -54,12 +54,14 @@
             </button>
           </div>
         </div>
+        <div class="cat-bar" id="catBar" role="tablist" aria-label="카테고리" hidden></div>
       </div>
     </header>
 
     <main id="main">
       <!-- ───────── ① 오늘 ───────── -->
       <section class="tab-panel" id="panel-today" data-panel="today" aria-labelledby="tab-today">
+        <div id="todayText">
         <article class="pick" id="pickCard" aria-labelledby="pickTitle">
           <div class="pick-top">
             <span class="pick-eyebrow" id="pickEyebrow">오늘의 AI 픽</span>
@@ -119,6 +121,8 @@
           </div>
           <div class="changes-grid" id="changesList"></div>
         </section>
+        </div>
+        <div id="catToday" hidden></div>
       </section>
 
       <!-- ───────── ② 순위 ───────── -->
@@ -304,9 +308,23 @@
       </div>
     </div>
 
+    <!-- ───────── 시트 6: 카테고리 더보기 (음성·더빙 포함) ───────── -->
+    <div class="sheet-backdrop" id="catSheet" hidden>
+      <div class="sheet sheet-cat" role="dialog" aria-modal="true" aria-labelledby="catSheetTitle" tabindex="-1">
+        <div class="sheet-grab" aria-hidden="true"><span></span></div>
+        <div class="sheet-head">
+          <h2 class="sheet-title" id="catSheetTitle">카테고리</h2>
+          <button class="sheet-close" type="button" data-sheet-close="catSheet" aria-label="닫기" title="닫기">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+          </button>
+        </div>
+        <div class="sheet-body" id="catSheetBody"></div>
+      </div>
+    </div>
+
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
   </div>
 
-  <script type="module" src="./js/app.js?v=020"></script>
+  <script type="module" src="./js/app.js?v=030"></script>
 </body>
 </html>

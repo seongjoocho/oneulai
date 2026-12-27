@@ -483,3 +483,220 @@ test('AI_TIPS: 생활형 꿀팁 6장 — 한/영 제목·설명·프롬프트가
   assert.ok(AI_TIPS.some((t) => /번역/.test(t.title.ko)));
   assert.ok(AI_TIPS.some((t) => /요약/.test(t.title.ko)));
 });
+
+/* ═════════════ v0.3 — 미디어(그림·영상·음성) · 지원국 테스트 ═════════════ */
+
+import { readFileSync } from 'node:fs';
+import {
+  mediaNameKey, mediaSlug, normalizeGatewayImage, normalizeGatewayVideo, normalizeGatewaySpeech,
+  parseGatewayModels, parseAaLeaderboard, parseLmarenaRows,
+  buildImageCategory, buildVideoCategory, buildVoiceCategory, MEDIA_UNITS,
+} from './parsers.mjs';
+import {
+  parseAnthropicRegions, parseOpenaiRegions, parseGoogleRegions, regionStatus, daysBetween, buildRegionEntry,
+} from './regions.mjs';
+
+/* 실제 응답의 모양 그대로 축약한 조각 (Vercel AI Gateway /v1/models · Artificial Analysis 표 · LMArena HF rows) */
+const GW_IMAGE = {
+  id: 'bfl/flux-3.1-image', object: 'model', owned_by: 'bfl', name: 'FLUX 3.1 Image', type: 'image',
+  description: 'FLUX 3.1 Image generates and edits images.',
+  modalities: { input: ['text', 'image'], output: ['image'] },
+  released: 1796601600,
+  pricing: { image: '0.015', image_dimension_quality_pricing: [
+    { size: '1024x1024', cost: '0.015' }, { size: '2048x2048', cost: '0.03' }, { size: '1024x1024', quality: 'fast', cost: '0.0075' },
+  ] },
+};
+const GW_IMAGE_OPENAI = {
+  id: 'openai/gpt-image-2.6-sunburst', object: 'model', owned_by: 'openai', name: 'GPT Image 2.6 Sunburst', type: 'image',
+  description: 'OpenAI image model.', modalities: { input: ['text', 'image'], output: ['image'] }, pricing: {},
+};
+const GW_VIDEO = {
+  id: 'klingai/kling-4.5-preview', object: 'model', owned_by: 'klingai', name: 'Kling 4.5 Preview', type: 'video',
+  description: 'Kling video model.',
+  video_capabilities: { supported_resolutions: ['480p', '1080p'], supported_durations_seconds: [5, 10], generate_audio: true, supported_aspect_ratios: ['16:9', '9:16'], supported_operations: ['text-to-video'] },
+  pricing: { video_duration_pricing: [{ resolution: '480p', cost_per_second: '0.066' }, { resolution: '1080p', cost_per_second: '0.246' }] },
+};
+const GW_SPEECH = {
+  id: 'openai/tts-1', object: 'model', owned_by: 'openai', name: 'TTS-1', type: 'speech', description: 'TTS model.',
+  pricing: { input: '0.000015', speech_input_character_cost: '0.000015' },
+};
+const GW_MUSIC = {
+  id: 'elevenlabs/music-v2.5', object: 'model', owned_by: 'elevenlabs', name: 'Eleven Music v2.5', type: 'speech',
+  pricing: { speech_output_cost_per_second: '0.0025' },
+};
+const GW_FREE_SPEECH = {
+  id: 'fish-audio/s3-pro-free', object: 'model', owned_by: 'fish-audio', name: 'S3 Pro Free', type: 'speech',
+  pricing: { input: '0', speech_input_character_cost: '0' },
+};
+
+const AA_HTML = `<table><tbody class="x">
+<tr class="border-b"><td>1</td><td>1</td><td><div><img alt="OpenAI logo" src="/x.svg"/><div><span class="font-medium min-w-0 truncate">GPT Image 2.6 Sunburst (max)</span><button></button></div></div></td><td><span><span class="w-10 text-right">1265</span><span>±13</span></span></td><td>6,391</td><td>Nov 2026</td><td>$210.72 /1k imgs</td></tr>
+<tr class="border-b"><td>5</td><td>5</td><td><div><img alt="Google logo" src="/g.svg"/><div><span class="font-medium min-w-0 truncate">Nano Banana 3</span><button></button></div></div></td><td><span><span class="w-10 text-right">1214</span><span>±12</span></span></td><td>9,072</td><td>Dec 2026</td><td>$33.60 /1k imgs</td></tr>
+<tr class="border-b"><td>32-36</td><td>32-36</td><td><div><img alt="Alibaba logo" src="/a.svg"/><div><span class="font-medium min-w-0 truncate">Qwen-Image-2.1</span><button></button></div></div></td><td><span><span class="w-10 text-right">1046</span><span>±11</span></span></td><td>7,390</td><td>Sep 2026</td><td>No API available</td></tr>
+</tbody></table>`;
+const AA_VIDEO_HTML = `<table><tbody>
+<tr class="border-b"><td>1</td><td>1-2</td><td><div><img alt="KlingAI logo" src="/k.svg"/><div><span class="font-medium min-w-0 truncate">Kling 4.5 Preview</span></div></div></td><td><span><span class="w-10 text-right">1269</span><span>±15</span></span></td><td>4,842</td><td>Dec 2026</td><td>$14.76 /min</td></tr>
+<tr class="border-b"><td>2</td><td>1-2</td><td><div><img alt="Meta logo" src="/m.svg"/><div><span class="font-medium min-w-0 truncate">Muse Video 2 (720p)</span></div></div></td><td><span><span class="w-10 text-right">1262</span><span>±13</span></span></td><td>6,289</td><td>Dec 2026</td><td>$4.80 /min</td></tr>
+</tbody></table>`;
+const LM_ROWS = { rows: [
+  { row_idx: 0, row: { model_name: 'GPT-Image-2.6 Sunburst (Medium)', organization: 'openai', rating: 1415.3769, vote_count: 27810, rank: 2, category: 'overall', leaderboard_publish_date: '2026-12-16' } },
+  { row_idx: 1, row: { model_name: 'Gemini Nano Banana 3', organization: 'google', rating: 1341.2, vote_count: 9072, rank: 8, category: 'overall', leaderboard_publish_date: '2026-12-16' } },
+  { row_idx: 2, row: { model_name: 'Seedream 5.5', organization: 'bytedance', rating: 1200.1, vote_count: 10, rank: 10, category: '3d_modeling', leaderboard_publish_date: '2026-12-16' } },
+] };
+
+test('Gateway: parseGatewayModels · 그림·영상·음성 가격 정규화 (장당·초당·자당 USD)', () => {
+  const list = parseGatewayModels({ data: [GW_IMAGE, GW_VIDEO, GW_SPEECH, GW_MUSIC, { broken: true }] });
+  assert.equal(list.length, 4, 'id·type 없는 항목은 버린다');
+  const img = normalizeGatewayImage(GW_IMAGE);
+  assert.equal(img.priceUsd, 0.015);
+  assert.equal(img.tiers.length, 3);
+  assert.equal(img.tiers[2].quality, 'fast');
+  assert.equal(img.regionId, null, 'bfl은 공식 지원국 확인 3곳이 아니다');
+  assert.equal(normalizeGatewayImage(GW_IMAGE_OPENAI).priceUsd, null, 'pricing 이 비면 null (0원으로 지어내지 않는다)');
+  assert.equal(normalizeGatewayImage(GW_IMAGE_OPENAI).regionId, 'openai');
+  const vid = normalizeGatewayVideo(GW_VIDEO);
+  assert.equal(vid.pricePer5sUsd, round(0.066 * MEDIA_UNITS.videoSeconds, 5));
+  assert.equal(vid.priceBasis, '480p', '최저가 티어의 해상도가 기준');
+  assert.equal(vid.audio, true);
+  assert.deepEqual(vid.durations, [5, 10]);
+  const tts = normalizeGatewaySpeech(GW_SPEECH);
+  assert.equal(tts.per1kUsd, 0.015, '$0.000015/자 × 1,000자');
+  assert.equal(tts.perMinUsd, 0.0045, '1분 ≈ 300자 가정');
+  assert.equal(tts.free, false);
+  assert.equal(tts.regionId, 'openai');
+  assert.equal(normalizeGatewaySpeech(GW_MUSIC), null, '음악(초당 과금)은 더빙 목록에서 제외');
+  assert.equal(normalizeGatewaySpeech(GW_FREE_SPEECH).free, true);
+});
+
+test('Artificial Analysis 표: Elo·신뢰구간·표본·출시·가격($/1k imgs · $/min) 파싱 · No API 는 가격 null', () => {
+  const rows = parseAaLeaderboard(AA_HTML);
+  assert.equal(rows.length, 3);
+  assert.equal(rows[0].name, 'GPT Image 2.6 Sunburst (max)');
+  assert.equal(rows[0].maker, 'OpenAI');
+  assert.equal(rows[0].elo, 1265);
+  assert.deepEqual(rows[0].eloCi, [1252, 1278]);
+  assert.equal(rows[0].samples, 6391);
+  assert.equal(rows[0].released, 'Nov 2026');
+  assert.equal(rows[0].priceUnit, 'image');
+  assert.equal(rows[0].priceUsd, 0.21072);
+  assert.equal(rows[0].priceRaw, '$210.72 /1k imgs');
+  assert.equal(rows[1].elo, 1214);
+  assert.equal(rows[1].priceUsd, 0.0336);
+  assert.equal(rows[2].rankLabel, '32-36');
+  assert.equal(rows[2].priceUsd, null);
+  assert.equal(rows[2].noApi, true);
+  const vid = parseAaLeaderboard(AA_VIDEO_HTML);
+  assert.equal(vid[0].priceUnit, 'min');
+  assert.equal(vid[0].priceUsd, 14.76);
+  assert.equal(vid[1].name, 'Muse Video 2 (720p)');
+  assert.throws(() => parseAaLeaderboard('<html>차트만 있음</html>'), /tbody/);
+});
+
+test('LMArena HF rows: category=overall 만 · rating 반올림 · votes·rank·publishDate', () => {
+  const rows = parseLmarenaRows(LM_ROWS, { category: 'overall' });
+  assert.equal(rows.length, 2, '3d_modeling 행은 제외');
+  assert.equal(rows[0].model, 'GPT-Image-2.6 Sunburst (Medium)');
+  assert.equal(rows[0].rating, 1415);
+  assert.equal(rows[0].votes, 27810);
+  assert.equal(rows[0].rank, 2);
+  assert.equal(rows[0].publishDate, '2026-12-16');
+  assert.throws(() => parseLmarenaRows({ error: 'x' }), /rows/);
+});
+
+test('buildImageCategory: AA 순위 + LMArena 별칭 매칭 + Gateway 연결 · 성능/가성비 1등 · 무료 없음', () => {
+  const aa = parseAaLeaderboard(AA_HTML);
+  const gw = [GW_IMAGE, GW_IMAGE_OPENAI].map(normalizeGatewayImage);
+  const lm = parseLmarenaRows(LM_ROWS);
+  const cat = buildImageCategory({ aaRows: aa, aaEditRows: [], lmRows: lm, lmEditRows: [], gwImages: gw });
+  assert.equal(cat.models.length, 3);
+  const nb = cat.models.find((m) => m.name === 'Nano Banana 3');
+  assert.equal(nb.maker, 'Google');
+  assert.equal(nb.regionId, 'google');
+  assert.equal(nb.priceUsd, 0.0336);
+  assert.equal(nb.lmarena.rank, 8, 'AA "Nano Banana 3" ↔ LMArena "Gemini Nano Banana 3" 별칭');
+  assert.equal(nb.lmarena.votes, 9072);
+  const gpt = cat.models[0];
+  assert.equal(gpt.id, 'img-gpt-image-2-6-sunburst-max');
+  assert.equal(gpt.gatewayId, 'openai/gpt-image-2.6-sunburst');
+  assert.equal(gpt.gateway.priceUsd, null, 'Gateway 가격이 비면 AA 가격을 그대로 쓴다');
+  assert.equal(cat.top.quality, gpt.id);
+  assert.equal(cat.top.value, nb.id, '가격 있는 모델 중 최저 장당 단가');
+  assert.equal(cat.top.free, null, '무료 그림 모델이 없으면 null — 지어내지 않는다');
+  assert.equal(cat.extra.length, 1, 'AA 순위에 없는 Gateway 그림 모델(FLUX 3.1 Image)만 extra 로 남는다');
+  assert.equal(cat.extra[0].id, 'imgw-bfl-flux-3-1-image');
+  assert.equal(cat.extra[0].priceUsd, 0.015);
+});
+
+test('buildVideoCategory: $/min → 5초 단가 · 해상도 기준(이름 괄호 또는 Gateway 티어 일치)', () => {
+  const aaV = parseAaLeaderboard(AA_VIDEO_HTML);
+  const gw = [normalizeGatewayVideo(GW_VIDEO)];
+  const cat = buildVideoCategory({ aaRows: aaV, aaI2vRows: [], aaEditRows: [], lmRows: [], lmI2vRows: [], lmEditRows: [], gwVideos: gw });
+  const kling = cat.models[0];
+  assert.equal(kling.pricePer5sUsd, 1.23, '$14.76/min ÷ 60 × 5 = $1.23');
+  assert.equal(kling.priceBasis, '1080p', '$0.246/s × 60 = $14.76 → Gateway 1080p 티어와 일치');
+  assert.equal(kling.gatewayId, 'klingai/kling-4.5-preview');
+  const muse = cat.models[1];
+  assert.equal(muse.pricePer5sUsd, 0.4);
+  assert.equal(muse.priceBasis, '720p', '이름의 (720p) 표기');
+  assert.equal(cat.top.quality, kling.id);
+  assert.equal(cat.top.value, muse.id);
+  assert.equal(cat.top.free, null);
+});
+
+test('buildVoiceCategory: 1,000자 단가 오름차순 · 무료 1등과 가성비(유료 최저가) 분리', () => {
+  const speech = [GW_SPEECH, GW_FREE_SPEECH].map(normalizeGatewaySpeech).filter(Boolean);
+  const cat = buildVoiceCategory({ gwSpeech: [...speech, { ...normalizeGatewaySpeech(GW_SPEECH), id: 'vo-x', name: 'Cheap TTS', per1kUsd: 0.01 }] });
+  assert.equal(cat.models[0].per1kUsd, 0);
+  assert.equal(cat.top.free, 'vo-fish-audio-s3-pro-free');
+  assert.equal(cat.top.value, 'vo-x', '유료 중 최저 1,000자 단가');
+  const paidMin = cat.models.find((m) => m.name === 'TTS-1');
+  assert.equal(paidMin.perMinUsd, 0.0045, '$0.000015/자 × 300자 = $0.0045/분');
+});
+
+test('지원국 파서: Anthropic ul · OpenAI br 목록 · Google 표 → ISO alpha-2 · 한국 포함', () => {
+  const an = parseAnthropicRegions('<div><ul><li>Albania</li><li>South Korea</li><li>United States of America</li></ul></div>');
+  assert.deepEqual(an, ['AL', 'KR', 'US']);
+  const oa = parseOpenaiRegions('<p>Albania<br/>Cabo Verde<br/>South Korea<br/>Zimbabwe<br/>Was this article helpful?<br/>Submit</p>');
+  assert.deepEqual(oa, ['AL', 'CV', 'KR', 'ZW']);
+  const gg = parseGoogleRegions('<h2>Supported countries &amp; territories</h2><div><table class="wide"><tr><td><ul><li>Åland Islands</li><li>South Korea</li><li>Zimbabwe</li></ul></td></tr></table></div>');
+  assert.deepEqual(gg, ['AX', 'KR', 'ZW']);
+  const entry = buildRegionEntry('google', '<h2>Supported countries</h2><table><ul><li>South Korea</li></ul></table>', { verifiedAt: '2026-12-27' });
+  assert.equal(entry.korea, true);
+  assert.equal(entry.count, 1);
+  assert.equal(entry.scope, 'global');
+});
+
+test('지원국 상태: 누락·30일 경과 자동 강등 / scope global → global / korea false → unavailable', () => {
+  const live = { sourceUrl: 'https://www.anthropic.com/legal/supported-regions', verifiedAt: '2026-12-27', scope: 'list', korea: true };
+  assert.equal(regionStatus(live, '2026-12-27').status, 'korea');
+  assert.equal(regionStatus(live, '2027-01-26').status, 'korea', '30일째는 유지 (정확히 30일)');
+  assert.equal(regionStatus(live, '2027-01-27').status, 'needs_check', '31일째 자동 강등');
+  assert.equal(regionStatus(live, '2027-01-27').reason, 'stale');
+  assert.equal(regionStatus({ ...live, scope: 'global' }, '2026-12-27').status, 'global');
+  assert.equal(regionStatus({ ...live, sourceUrl: '' }, '2026-12-27').status, 'needs_check');
+  assert.equal(regionStatus({ ...live, verifiedAt: undefined }, '2026-12-27').status, 'needs_check');
+  assert.equal(regionStatus({ ...live, korea: false }, '2026-12-27').status, 'unavailable');
+  assert.equal(regionStatus(null, '2026-12-27').status, 'needs_check');
+  assert.equal(daysBetween('2026-12-27', '2027-01-26'), 30);
+  assert.equal(daysBetween('2026-12-27', 'bad'), null);
+});
+
+test('assistants.json: sourceUrl·verifiedAt 필수 · 점수/순위 날조 0 · 4개 언어 설명', () => {
+  const file = JSON.parse(readFileSync(new URL('../app/data/assistants.json', import.meta.url), 'utf8'));
+  assert.ok(Array.isArray(file.items) && file.items.length >= 6);
+  const ids = ['chatgpt', 'claude', 'gemini', 'pickle'];
+  for (const id of ids) assert.ok(file.items.some((a) => a.id === id), `${id} 포함`);
+  for (const a of file.items) {
+    assert.ok(a.id && a.name && a.maker, `${a.id}: id·name·maker`);
+    assert.ok(a.sourceUrl && /^https:\/\//.test(a.sourceUrl), `${a.id}: sourceUrl 필수`);
+    assert.match(a.verifiedAt, /^\d{4}-\d{2}-\d{2}$/, `${a.id}: verifiedAt`);
+    for (const l of ['ko', 'en', 'ja', 'zh']) assert.ok(a.desc?.[l]?.length > 10, `${a.id}: desc.${l}`);
+    assert.ok(!('elo' in a) && !('score' in a) && !('rank' in a), `${a.id}: 점수·순위 필드 금지`);
+    if (a.priceStatus === 'needs_check') assert.equal(a.paidFromUsd, null, `${a.id}: 미확인 가격은 null`);
+  }
+  const gpt = file.items.find((a) => a.id === 'chatgpt');
+  assert.equal(gpt.paidFromUsd, 8);
+  assert.equal(gpt.regionId, 'openai');
+  const claude = file.items.find((a) => a.id === 'claude');
+  assert.equal(claude.capabilities.mail, 'done');
+});

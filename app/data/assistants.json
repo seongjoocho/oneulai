@@ -1,0 +1,280 @@
+{
+  "meta": {
+    "updatedAt": "2026-12-27",
+    "note": "개인비서 AI는 공개 API·랭킹이 없어 공식 페이지에서 확인한 사실만 정적 큐레이션으로 수록합니다. 점수·순위를 지어내지 않고, 확인하지 못한 값은 '공식 확인 필요'로 표시합니다.",
+    "fx": { "usdKrw": 1334.75, "date": "2026-12-24", "source": "ECB (frankfurter.app) — 수집 시 feed.meta.fx 로 갱신" },
+    "priceNote": "미국 지역 공식 페이지의 USD 기준(2026-12-27 확인). 원화는 ECB 환율 환산 참고값이며 결제 통화·한국 가격은 공식 확인 필요."
+  },
+  "items": [
+    {
+      "id": "chatgpt",
+      "name": "ChatGPT",
+      "maker": "OpenAI",
+      "desc": {
+        "ko": "OpenAI의 개인비서 AI. 앱·웹·PC에서 대화·검색·파일 요약을 하고, Gmail·Google 캘린더 연결은 Plus 이상 플랜에서 돼요.",
+        "en": "OpenAI's assistant. Chat, search and file summaries on app, web and desktop; Gmail and Google Calendar connections require Plus or higher.",
+        "ja": "OpenAIのパーソナルアシスタント。アプリ・ウェブ・PCで会話・検索・ファイル要約ができ、Gmail・Googleカレンダー連携はPlus以上で利用できます。",
+        "zh": "OpenAI 的私人助手。可在应用、网页、电脑上对话、搜索和总结文件；Gmail、Google 日历连接需 Plus 及以上套餐。"
+      },
+      "platforms": ["ios", "android", "web", "desktop"],
+      "capabilities": { "chat": "done", "search": "done", "mail": "paid", "calendar": "paid", "files": "limited" },
+      "freeLabel": {
+        "ko": "대화·검색 (업로드·이미지·음성·리서치 제한 있음)",
+        "en": "Chat & search (limited uploads, images, voice, research)",
+        "ja": "会話・検索（アップロード・画像・音声・リサーチに制限あり）",
+        "zh": "对话与搜索（上传、图片、语音、深度研究有限制）"
+      },
+      "paidFromUsd": 8,
+      "paidPlans": [
+        { "name": "Free", "usd": 0 },
+        { "name": "Go", "usd": 8 },
+        { "name": "Plus", "usd": 20 },
+        { "name": "Pro", "usd": 100 }
+      ],
+      "paidNote": {
+        "ko": "Pro는 $100~$500 (3단)",
+        "en": "Pro is $100–$500 (3 tiers)",
+        "ja": "Proは$100〜$500（3段階）",
+        "zh": "Pro 为 $100–$500（3 档）"
+      },
+      "currency": "USD",
+      "region": "US",
+      "korean": true,
+      "priceStatus": "verified",
+      "regionId": "openai",
+      "sourceUrl": "https://chatgpt.com/pricing/",
+      "sources": [
+        { "name": { "ko": "요금", "en": "Pricing", "ja": "料金", "zh": "价格" }, "url": "https://chatgpt.com/pricing/" },
+        { "name": { "ko": "메일·일정 연결", "en": "Mail & calendar connections", "ja": "メール・予定の連携", "zh": "邮件与日历连接" }, "url": "https://help.openai.com/en/articles/6825453-chatgpt-release-notes" }
+      ],
+      "verifiedAt": "2026-12-27"
+    },
+    {
+      "id": "claude",
+      "name": "Claude",
+      "maker": "Anthropic",
+      "desc": {
+        "ko": "Anthropic의 개인비서 AI. Gmail·Google 캘린더 연결이 Free를 포함한 모든 플랜에서 돼요.",
+        "en": "Anthropic's assistant. Gmail and Google Calendar connectors work on every plan, including Free.",
+        "ja": "Anthropicのパーソナルアシスタント。Gmail・Googleカレンダー連携はFreeを含む全プランで利用できます。",
+        "zh": "Anthropic 的私人助手。Gmail、Google 日历连接在所有套餐（含 Free）中可用。"
+      },
+      "platforms": ["ios", "android", "web", "desktop"],
+      "capabilities": { "chat": "done", "search": "done", "mail": "done", "calendar": "done", "files": "unknown" },
+      "freeLabel": {
+        "ko": "대화·검색·Gmail·캘린더 연결 (사용량 제한 있음)",
+        "en": "Chat, search, Gmail & Calendar connectors (usage limits apply)",
+        "ja": "会話・検索・Gmail・カレンダー連携（利用量に制限あり）",
+        "zh": "对话、搜索、Gmail 与日历连接（有使用量限制）"
+      },
+      "paidFromUsd": 17,
+      "paidPlans": [
+        { "name": "Free", "usd": 0 },
+        { "name": "Pro", "usd": 17 },
+        { "name": "Max", "usd": 100 },
+        { "name": "Ultra", "usd": 200 }
+      ],
+      "paidNote": {
+        "ko": "Pro $17은 연간 $200 선불 기준 · 월간 결제는 $20",
+        "en": "Pro $17 is billed annually ($200 upfront); $20 when billed monthly",
+        "ja": "Pro $17は年額$200一括の月換算・月払いは$20",
+        "zh": "Pro $17 为年付 $200 折算；月付为 $20"
+      },
+      "currency": "USD",
+      "region": "US",
+      "korean": true,
+      "priceStatus": "verified",
+      "regionId": "anthropic",
+      "sourceUrl": "https://claude.com/pricing",
+      "sources": [
+        { "name": { "ko": "요금", "en": "Pricing", "ja": "料金", "zh": "价格" }, "url": "https://claude.com/pricing" },
+        { "name": { "ko": "Gmail 연결", "en": "Gmail connector", "ja": "Gmail 連携", "zh": "Gmail 连接" }, "url": "https://claude.com/docs/connectors/google/gmail" },
+        { "name": { "ko": "캘린더 연결", "en": "Calendar connector", "ja": "カレンダー連携", "zh": "日历连接" }, "url": "https://claude.com/docs/connectors/google/calendar" }
+      ],
+      "verifiedAt": "2026-12-27"
+    },
+    {
+      "id": "gemini",
+      "name": "Google Gemini",
+      "maker": "Google",
+      "desc": {
+        "ko": "Google의 개인비서 AI. Google Workspace 연결로 Gmail·캘린더·드라이브·Tasks를 다뤄요.",
+        "en": "Google's assistant. The Google Workspace connection lets it work with Gmail, Calendar, Drive and Tasks.",
+        "ja": "Googleのパーソナルアシスタント。Google Workspace連携でGmail・カレンダー・ドライブ・Tasksを扱えます。",
+        "zh": "Google 的私人助手。通过 Google Workspace 连接可处理 Gmail、日历、云端硬盘和 Tasks。"
+      },
+      "platforms": ["ios", "android", "web"],
+      "capabilities": { "chat": "done", "search": "done", "mail": "done", "calendar": "done", "files": "unknown" },
+      "freeLabel": {
+        "ko": "대화·검색·이미지 생성·Google Workspace 연결 (제한 있음)",
+        "en": "Chat, search, image generation & Workspace connection (limits apply)",
+        "ja": "会話・検索・画像生成・Google Workspace連携（制限あり）",
+        "zh": "对话、搜索、图像生成与 Workspace 连接（有限制）"
+      },
+      "paidFromUsd": 4.99,
+      "paidPlans": [
+        { "name": "Free", "usd": 0 },
+        { "name": "Google AI Plus", "usd": 4.99 },
+        { "name": "Google AI Pro", "usd": 19.99 },
+        { "name": "Google AI Ultra", "usd": 99.99 }
+      ],
+      "paidNote": {
+        "ko": "Ultra는 $99.99~$199.99",
+        "en": "Ultra is $99.99–$199.99",
+        "ja": "Ultraは$99.99〜$199.99",
+        "zh": "Ultra 为 $99.99–$199.99"
+      },
+      "currency": "USD",
+      "region": "US",
+      "korean": true,
+      "priceStatus": "verified",
+      "regionId": "google",
+      "sourceUrl": "https://gemini.google/subscriptions/",
+      "sources": [
+        { "name": { "ko": "구독 요금", "en": "Subscriptions", "ja": "サブスク料金", "zh": "订阅价格" }, "url": "https://gemini.google/subscriptions/" },
+        { "name": { "ko": "Workspace 연결", "en": "Workspace connection", "ja": "Workspace 連携", "zh": "Workspace 连接" }, "url": "https://support.google.com/gemini/answer/15229592?hl=en" }
+      ],
+      "verifiedAt": "2026-12-27"
+    },
+    {
+      "id": "pickle",
+      "name": "피클 (Pickle)",
+      "maker": "Pickle",
+      "desc": {
+        "ko": "사용자를 돕는 개인 AI. iOS·Android·Mac·Windows 앱이 있고 웹 버전은 없어요. 매일 오전 4시에 일일 사용량 한도가 초기화돼요.",
+        "en": "A personal AI that works for you. Apps on iOS, Android, Mac and Windows; no web version. The daily usage limit resets at 04:00 each day.",
+        "ja": "あなたを助けるパーソナルAI。iOS・Android・Mac・Windowsのアプリがあり、ウェブ版はありません。毎日午前4時に一日の利用量上限がリセットされます。",
+        "zh": "为你服务的个人 AI。有 iOS、Android、Mac、Windows 应用，没有网页版。每日用量上限在每天凌晨 4 点重置。"
+      },
+      "platforms": ["ios", "android", "desktop"],
+      "capabilities": { "chat": "done", "search": "unknown", "mail": "unknown", "calendar": "unknown", "files": "unknown" },
+      "freeLabel": {
+        "ko": "매일 오전 4시 일일 사용량 한도 초기화 · 구매 가능한 유료 플랜 없음",
+        "en": "Daily usage limit resets at 04:00 · no paid plan available",
+        "ja": "毎日午前4時に利用量上限がリセット・購入可能な有料プランなし",
+        "zh": "每日凌晨 4 点重置用量上限 · 无可用付费套餐"
+      },
+      "paidFromUsd": null,
+      "paidPlans": [],
+      "paidNote": null,
+      "currency": "USD",
+      "region": null,
+      "korean": true,
+      "priceStatus": "verified_free",
+      "regionId": null,
+      "sourceUrl": "https://pickle.com/",
+      "sources": [
+        { "name": { "ko": "공식 사이트 · 앱 다운로드", "en": "Official site · app downloads", "ja": "公式サイト・アプリ配布", "zh": "官网 · 应用下载" }, "url": "https://pickle.com/" }
+      ],
+      "verifiedAt": "2026-12-27"
+    },
+    {
+      "id": "perplexity",
+      "name": "Perplexity",
+      "maker": "Perplexity",
+      "desc": {
+        "ko": "검색·리서치 중심의 AI 비서예요. 공식 요금 페이지가 자동 접근을 막아(403) 플랜·가격은 공식 확인 필요로 표시해요.",
+        "en": "A search and research focused AI assistant. Its official pricing page blocks automated access (403), so plans and prices are marked as needing an official check.",
+        "ja": "検索・リサーチ中心のAIアシスタント。公式料金ページが自動アクセスを拒否(403)するため、プラン・価格は公式確認が必要と表示しています。",
+        "zh": "以搜索与研究为主的 AI 助手。官方价格页拒绝自动访问（403），所以套餐与价格标为需查官方。"
+      },
+      "platforms": null,
+      "capabilities": { "chat": "unknown", "search": "unknown", "mail": "unknown", "calendar": "unknown", "files": "unknown" },
+      "freeLabel": null,
+      "paidFromUsd": null,
+      "paidPlans": [],
+      "paidNote": null,
+      "currency": "USD",
+      "region": null,
+      "korean": null,
+      "priceStatus": "needs_check",
+      "regionId": null,
+      "sourceUrl": "https://www.perplexity.ai/pro",
+      "sources": [
+        { "name": { "ko": "요금 페이지 (자동 접근 차단)", "en": "Pricing page (blocked automated access)", "ja": "料金ページ（自動アクセス拒否）", "zh": "价格页（拒绝自动访问）" }, "url": "https://www.perplexity.ai/pro" }
+      ],
+      "verifiedAt": "2026-12-27"
+    },
+    {
+      "id": "meta-ai",
+      "name": "Meta AI",
+      "maker": "Meta",
+      "desc": {
+        "ko": "Meta의 AI 비서예요. 공식 페이지가 자동 접근을 막아(403) 플랜·가격은 공식 확인 필요로 표시해요.",
+        "en": "Meta's AI assistant. Its official page blocks automated access (403), so plans and prices are marked as needing an official check.",
+        "ja": "MetaのAIアシスタント。公式ページが自動アクセスを拒否(403)するため、プラン・価格は公式確認が必要と表示しています。",
+        "zh": "Meta 的 AI 助手。官方页面拒绝自动访问（403），所以套餐与价格标为需查官方。"
+      },
+      "platforms": null,
+      "capabilities": { "chat": "unknown", "search": "unknown", "mail": "unknown", "calendar": "unknown", "files": "unknown" },
+      "freeLabel": null,
+      "paidFromUsd": null,
+      "paidPlans": [],
+      "paidNote": null,
+      "currency": "USD",
+      "region": null,
+      "korean": null,
+      "priceStatus": "needs_check",
+      "regionId": null,
+      "sourceUrl": "https://www.meta.ai/",
+      "sources": [
+        { "name": { "ko": "공식 사이트 (자동 접근 차단)", "en": "Official site (blocked automated access)", "ja": "公式サイト（自動アクセス拒否）", "zh": "官网（拒绝自动访问）" }, "url": "https://www.meta.ai/" }
+      ],
+      "verifiedAt": "2026-12-27"
+    },
+    {
+      "id": "kanana",
+      "name": "카나나 (Kanana)",
+      "maker": "Kakao",
+      "desc": {
+        "ko": "카카오의 개인비서 AI예요. 공식 사이트에서 요금·플랜을 확인하지 못해 공식 확인 필요로 표시해요.",
+        "en": "Kakao's personal AI assistant. Plans and pricing could not be confirmed on the official site and are marked as needing an official check.",
+        "ja": "KakaoのパーソナルAIアシスタント。公式サイトで料金・プランを確認できなかったため、公式確認が必要と表示しています。",
+        "zh": "Kakao 的私人 AI 助手。未能在官网确认套餐与价格，标为需查官方。"
+      },
+      "platforms": null,
+      "capabilities": { "chat": "unknown", "search": "unknown", "mail": "unknown", "calendar": "unknown", "files": "unknown" },
+      "freeLabel": null,
+      "paidFromUsd": null,
+      "paidPlans": [],
+      "paidNote": null,
+      "currency": "USD",
+      "region": null,
+      "korean": null,
+      "priceStatus": "needs_check",
+      "regionId": null,
+      "sourceUrl": "https://kanana.kakao.com/",
+      "sources": [
+        { "name": { "ko": "공식 사이트", "en": "Official site", "ja": "公式サイト", "zh": "官网" }, "url": "https://kanana.kakao.com/" }
+      ],
+      "verifiedAt": "2026-12-27"
+    },
+    {
+      "id": "wrtn",
+      "name": "뤼튼 (Wrtn)",
+      "maker": "Wrtn Technologies",
+      "desc": {
+        "ko": "뤼튼의 AI 서비스예요. 공식 사이트가 스크립트로만 동작해 요금·플랜을 확인하지 못했고 공식 확인 필요로 표시해요.",
+        "en": "An AI service by Wrtn Technologies. The official site is script-rendered, so plans and pricing could not be confirmed and are marked as needing an official check.",
+        "ja": "Wrtn TechnologiesのAIサービス。公式サイトがスクリプト動作のため料金・プランを確認できず、公式確認が必要と表示しています。",
+        "zh": "Wrtn Technologies 的 AI 服务。官网由脚本渲染，未能确认套餐与价格，标为需查官方。"
+      },
+      "platforms": null,
+      "capabilities": { "chat": "unknown", "search": "unknown", "mail": "unknown", "calendar": "unknown", "files": "unknown" },
+      "freeLabel": null,
+      "paidFromUsd": null,
+      "paidPlans": [],
+      "paidNote": null,
+      "currency": "USD",
+      "region": null,
+      "korean": null,
+      "priceStatus": "needs_check",
+      "regionId": null,
+      "sourceUrl": "https://wrtn.ai/",
+      "sources": [
+        { "name": { "ko": "공식 사이트", "en": "Official site", "ja": "公式サイト", "zh": "官网" }, "url": "https://wrtn.ai/" }
+      ],
+      "verifiedAt": "2026-12-27"
+    }
+  ]
+}

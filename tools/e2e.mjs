@@ -436,7 +436,7 @@ async function main() {
     await pa.waitForSelector('#panel-free:not([hidden])');
     check(`무료 AI ${feed.meta.counts.free}개`, (await pa.locator('#freeList .free-row').count()) === feed.meta.counts.free);
     check(`새로 나온 AI ${feed.changes.newModels.length}개`, (await pa.locator('#newList .free-row').count()) === feed.changes.newModels.length);
-    check('가격 인하 섹션 — 첫 스냅샷 안내', (await pa.textContent('#dropList')).includes('첫 가격 스냅샷'));
+    check('가격 인하 섹션 — 변동 없음/첫 스냅샷 안내', (await pa.textContent('#dropList')).includes(feed.changes.basis === 'created' ? '첫 가격 스냅샷' : '내려간 가격은 없어요'), await pa.textContent('#dropList'));
     check('참고용 안내 + 환율 표기', (await pa.textContent('#priceDisclaimer')).includes('참고용') && (await pa.textContent('#priceDisclaimer')).includes('ECB'));
     check('검색창 font-size 16px', (await pa.locator('#freeSearch').evaluate((i) => getComputedStyle(i).fontSize)) === '16px');
     await pa.fill('#freeSearch', 'claude');
@@ -452,6 +452,196 @@ async function main() {
     check('무료 모델 행 → 상세 시트', (await pa.textContent('#modelSheetBody')).includes('무료'));
     await pa.keyboard.press('Escape');
     await pa.waitForFunction(() => document.getElementById('modelSheet').hidden === true, null, { timeout: 2500 });
+
+    /* ───────────── V. v0.3 카테고리 스위처 · 그림·영상·비서·음성·국가 표시 ───────────── */
+    console.log('\n[V] v0.3 — 카테고리 스위처(글·그림·영상·비서+더보기) · 국가 상태 1칩 · 지원국 그리드');
+    const V = await newPage(browser, base, { query: '/?lang=ko&theme=light&tab=rankings' });
+    const pv = V.page;
+    const vfeed = await pv.evaluate(() => fetch('./data/feed.json').then((r) => r.json()));
+    const vImg = vfeed.categories.image;
+    const vVid = vfeed.categories.video;
+    const vVoice = vfeed.categories.voice;
+    const vAs = vfeed.assistants;
+
+    const catLabels = (await pv.locator('#catBar .cat-chip').allTextContents()).map((x) => x.trim());
+    check(`v0.3 스위처 = 글·그림·영상·비서 + 더보기 (${catLabels.join(' / ')})`, catLabels.join('|') === '글|그림|영상|비서|더보기');
+    const catGeo = await pv.evaluate(() => {
+      const chips = [...document.querySelectorAll('#catBar .cat-chip')];
+      const rects = chips.map((c) => c.getBoundingClientRect());
+      const on = chips.filter((c) => c.classList.contains('is-on'));
+      return {
+        oneLine: new Set(rects.map((r) => Math.round(r.top))).size === 1,
+        right: Math.max(...rects.map((r) => r.right)),
+        minH: Math.min(...rects.map((r) => r.height)),
+        onCount: on.length,
+        onBg: on[0] ? getComputedStyle(on[0]).backgroundColor : '',
+        otherBg: chips.filter((c) => !c.classList.contains('is-on')).map((c) => getComputedStyle(c).backgroundColor),
+      };
+    });
+    check(`스위처 4칩+더보기 한 줄 · 390px 안 (right ${Math.round(catGeo.right)})`, catGeo.oneLine && catGeo.right <= 390.5, JSON.stringify(catGeo));
+    check(`스위처 터치 44px (min ${Math.round(catGeo.minH)})`, catGeo.minH >= 44);
+    check(`선택 칩 1개만 #007AFF (${catGeo.onBg}) · 비선택 배경 없음`, catGeo.onCount === 1 && catGeo.onBg === 'rgb(0, 122, 255)' && catGeo.otherBg.every((b) => b === 'rgba(0, 0, 0, 0)'), JSON.stringify(catGeo));
+    check('스위처는 순위 탭에서 보임', await pv.evaluate(() => !document.getElementById('catBar').hidden));
+    await pv.click('#tab-free');
+    check('스위처는 무료·가격 탭에서 숨김', await pv.evaluate(() => document.getElementById('catBar').hidden === true));
+    await pv.click('#tab-rankings');
+    await pv.waitForSelector('#panel-rankings:not([hidden])');
+
+    // ── 그림 ──
+    await pv.click('#catBar [data-set-cat="image"]');
+    await pv.waitForFunction(() => document.querySelector('#rankList .rank-row')?.dataset.mediaId?.startsWith('img-'), null, { timeout: 3000 });
+    check('그림 탭 — 상단 1+2 (성능·가성비·편집 1등)', (await pv.locator('#top3 .top-box').count()) === 3 && (await pv.locator('#top3 .top-label').allTextContents()).join('|') === '성능 1등|가성비 1등|편집 1등', (await pv.locator('#top3 .top-label').allTextContents()).join('|'));
+    const imgTopText = (await pv.locator('#top3 .top-box').first().textContent()).replace(/\s+/g, ' ');
+    check(`그림 성능 1등 = ${vImg.models[0].name} · 그림 1장 약 ○원 · Elo`, imgTopText.includes(vImg.models[0].name) && /그림 1장 약 [\d,]+원/.test(imgTopText) && /Elo \d+/.test(imgTopText), imgTopText);
+    const imgChips = (await pv.locator('#rankChips .chip').allTextContents()).map((x) => x.trim());
+    check(`그림 칩 = 전체·편집·가성비 (${imgChips.join(' / ')})`, imgChips.join('|') === '전체|편집|가성비');
+    check(`그림 목록 = ${vImg.models.length + vImg.extra.length}개 (30개씩 더 보기)`, (await pv.locator('#rankList .rank-row').count()) === 30 && (await pv.locator('#rankSub').textContent()).includes(`${vImg.models.length + vImg.extra.length}개`), await pv.locator('#rankSub').textContent());
+    const imgRow = (await pv.locator('#rankList .rank-row').first().textContent()).replace(/\s+/g, ' ');
+    check('그림 행 — 이름 + 국가 상태 1칩 + 그림 1장 가격 + Elo', imgRow.includes(vImg.models[0].name) && imgRow.includes('한국 가능') && /그림 1장 약 [\d,]+원/.test(imgRow) && /Elo \d+/.test(imgRow) && !/\$\/1M/.test(imgRow), imgRow.slice(0, 160));
+    const imgFlagCount = await pv.locator('#rankList .rank-row').first().evaluate((r) => r.querySelectorAll('.region-chip').length);
+    check('그림 행에 국기 나열 없음 (상태 칩 1개만)', imgFlagCount === 1);
+    await pv.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    await pv.waitForTimeout(350);
+    await pv.screenshot({ path: path.join(DOWNLOADS, 'oneulai_v03_image_kr_390.png') });
+    console.log('  📸 downloads/oneulai_v03_image_kr_390.png');
+    // 그림 상세 시트
+    await pv.locator('#rankList .rank-row').first().locator('.rank-open').click();
+    await pv.waitForSelector('#modelSheet.is-open .sheet');
+    const imgSheet = await pv.textContent('#modelSheetBody');
+    check('그림 상세 — Elo·LMArena·AA 가격·원천 표기', imgSheet.includes('Artificial Analysis Elo') && imgSheet.includes('LMArena') && imgSheet.includes(vImg.models[0].priceRaw) && imgSheet.includes('해상도 미표기'), imgSheet.slice(0, 120));
+    const regHrefs = await pv.locator('#modelSheetBody .region-sec a').evaluateAll((els) => els.map((a) => a.getAttribute('href')));
+    check('그림 상세 — 사용 가능 국가 섹션 (칩 + 지원국 수 + 출처 링크 + 기준일)', imgSheet.includes('사용 가능 국가') && imgSheet.includes('한국 가능') && imgSheet.includes(`지원국 ${vfeed.regions.openai.count}개국`) && regHrefs.includes(vfeed.regions.openai.sourceUrl) && imgSheet.includes(vfeed.regions.openai.verifiedAt) && imgSheet.includes('접속 위치 기준 아님'), JSON.stringify(regHrefs));
+    const flagState0 = await pv.evaluate(() => ({ total: document.querySelectorAll('#modelSheetBody .flag').length, hidden: document.querySelectorAll('#modelSheetBody .flag.is-extra:not([hidden])').length }));
+    check(`지원국 국기 그리드 — 20개 미리보기 + 나머지 숨김 (${flagState0.total}개)`, flagState0.total === vfeed.regions.openai.count && flagState0.hidden === 0);
+    await pv.click('#modelSheetBody [data-region-more]');
+    const flagState1 = await pv.evaluate(() => ({ shown: document.querySelectorAll('#modelSheetBody .flag:not([hidden])').length, label: document.querySelector('#modelSheetBody [data-region-more]').textContent.trim() }));
+    check(`«전체 보기» → 전국 표시 (${flagState1.shown}개 · ${flagState1.label})`, flagState1.shown === vfeed.regions.openai.count && flagState1.label === '접기');
+    await pv.keyboard.press('Escape');
+    await pv.waitForFunction(() => document.getElementById('modelSheet').hidden === true, null, { timeout: 2500 });
+    // 그림 편집 · 가성비 칩
+    await pv.click('#rankChips [data-rank-chip="edit"]');
+    const editFirst = (await pv.locator('#rankList .rank-row').first().locator('.rank-name').textContent()).trim();
+    check(`그림 편집 1위 = ${vImg.edit[0].name} (${editFirst})`, editFirst === vImg.edit[0].name);
+    await pv.click('#rankChips [data-rank-chip="value"]');
+    const valText = (await pv.locator('#rankList .rank-row').first().textContent()).replace(/\s+/g, ' ');
+    const cheapest = [...vImg.models].filter((m) => m.priceUsd > 0 && m.elo != null).sort((a, b) => (a.priceUsd - b.priceUsd) || (b.elo - a.elo))[0];
+    check(`그림 가성비 1위 = ${cheapest.name} · 그림 1장 약 ${Math.round(cheapest.priceUsd * vfeed.meta.fx.usdKrw / 10) * 10}원`, valText.includes(cheapest.name) && /그림 1장 약 [\d,]+원/.test(valText), valText.slice(0, 120));
+    await pv.click('#rankChips [data-rank-chip="all"]');
+    await scanTypography(pv, 'v0.3 그림');
+    check('그림 탭 — 가로 넘침 없음 (390)', await pv.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+
+    // ── 영상 ──
+    await pv.click('#catBar [data-set-cat="video"]');
+    await pv.waitForFunction(() => document.querySelector('#rankList .rank-row')?.dataset.mediaId?.startsWith('vid-'), null, { timeout: 3000 });
+    check('영상 탭 — 상단 1+2 (성능·가성비·이미지→영상 1등)', (await pv.locator('#top3 .top-label').allTextContents()).join('|') === '성능 1등|가성비 1등|이미지→영상 1등', (await pv.locator('#top3 .top-label').allTextContents()).join('|'));
+    const vidRow = (await pv.locator('#rankList .rank-row').first().textContent()).replace(/\s+/g, ' ');
+    check(`영상 1위 = ${vVid.models[0].name} · 영상 5초 약 ○원 · 기준 해상도 ${vVid.models[0].priceBasis}`, vidRow.includes(vVid.models[0].name) && /영상 5초 약 [\d,]+원/.test(vidRow) && vidRow.includes(`${vVid.models[0].priceBasis} 기준`), vidRow.slice(0, 160));
+    const vidRow3 = (await pv.locator('#rankList .rank-row').nth(2).textContent()).replace(/\s+/g, ' ');
+    check('해상도 미표기 모델은 정직하게 «해상도 미표기»', vVid.models[2].priceBasis ? vidRow3.includes(`${vVid.models[2].priceBasis} 기준`) : vidRow3.includes('해상도 미표기'), vidRow3.slice(0, 160));
+    const vidChips = (await pv.locator('#rankChips .chip').allTextContents()).map((x) => x.trim());
+    check(`영상 칩 = 전체·이미지→영상·편집·가성비 (${vidChips.join(' / ')})`, vidChips.join('|') === '전체|이미지→영상|편집|가성비');
+    await pv.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    await pv.waitForTimeout(350);
+    await pv.screenshot({ path: path.join(DOWNLOADS, 'oneulai_v03_video_kr_390.png') });
+    console.log('  📸 downloads/oneulai_v03_video_kr_390.png');
+    await pv.locator('#rankList .rank-row').first().locator('.rank-open').click();
+    await pv.waitForSelector('#modelSheet.is-open .sheet');
+    const vidSheet = await pv.textContent('#modelSheetBody');
+    check('영상 상세 — 5초·10초·해상도별 Gateway 티어·오디오·길이', vidSheet.includes('영상 5초') && vidSheet.includes('영상 10초') && vidSheet.includes('1080p 기준') && vidSheet.includes('480p') && vidSheet.includes('오디오 동반') && vidSheet.includes('길이'));
+    await pv.keyboard.press('Escape');
+    await pv.waitForFunction(() => document.getElementById('modelSheet').hidden === true, null, { timeout: 2500 });
+    await pv.click('#rankChips [data-rank-chip="i2v"]');
+    const i2vFirst = (await pv.locator('#rankList .rank-row').first().locator('.rank-name').textContent()).trim();
+    check(`이미지→영상 1위 = ${vVid.i2v[0].name} (${i2vFirst})`, i2vFirst === vVid.i2v[0].name);
+    await pv.click('#rankChips [data-rank-chip="all"]');
+
+    // ── 비서 ──
+    await pv.click('#catBar [data-set-cat="assistant"]');
+    await pv.waitForFunction(() => document.querySelector('#rankList .rank-row')?.dataset.assistantId === 'chatgpt', null, { timeout: 3000 });
+    const asHero = (await pv.locator('#top3 .assist-hero').textContent()).replace(/\s+/g, ' ');
+    check(`비서 — Elo 대신 «무료로 시작» 카드 (${asHero.slice(0, 50)})`, asHero.includes('무료로 시작') && asHero.includes('무료 플랜'));
+    const critCount = await pv.locator('#top3 .crit-chip').count();
+    check(`비서 기준 칩 5개 (어디서·메일·일정·무료 범위·월 시작가·한국어) — ${critCount}`, critCount === 5 && (await pv.locator('#top3 .crit-chips').textContent()).includes('메일·일정 처리'));
+    const asChips = (await pv.locator('#rankChips .chip').allTextContents()).map((x) => x.trim());
+    check(`비서 칩 = 전체·무료로 시작·메일·일정 연동·한국어 (${asChips.join(' / ')})`, asChips.join('|') === '전체|무료로 시작|메일·일정 연동|한국어');
+    check(`비서 목록 = ${vAs.length}개 서비스`, (await pv.locator('#rankList .rank-row').count()) === vAs.length);
+    const asRows = await pv.locator('#rankList .rank-row').allTextContents();
+    check('비서 행 — ChatGPT 한국 가능 · 메일·일정 유료 · 무료로 시작 · 월 $8', asRows[0].includes('ChatGPT') && asRows[0].includes('한국 가능') && asRows[0].includes('메일·일정: 유료') && asRows[0].includes('무료로 시작') && asRows[0].includes('$8'), asRows[0].replace(/\s+/g, ' ').slice(0, 140));
+    check('비서 행 — Claude 메일·일정 된다', asRows[1].includes('Claude') && asRows[1].includes('한국 가능') && asRows[1].includes('메일·일정: 된다'), asRows[1].replace(/\s+/g, ' ').slice(0, 140));
+    check('비서 행 — Google Gemini 글로벌', asRows[2].includes('Google Gemini') && asRows[2].includes('글로벌'), asRows[2].replace(/\s+/g, ' ').slice(0, 140));
+    check('비서 행 — 미확인 서비스는 «공식 확인 필요»', asRows.some((t) => t.includes('Perplexity') && t.includes('공식 확인 필요')));
+    check('비서 — 점수·Elo 없음 (날조 0)', !(await pv.textContent('#rankList')).match(/Elo \d|\d+점/));
+    await pv.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    await pv.waitForTimeout(350);
+    await pv.screenshot({ path: path.join(DOWNLOADS, 'oneulai_v03_assistant_kr_390.png') });
+    console.log('  📸 downloads/oneulai_v03_assistant_kr_390.png');
+    await pv.locator('#rankList .rank-row').first().locator('.rank-open').click();
+    await pv.waitForSelector('#modelSheet.is-open .sheet');
+    const asSheet = await pv.textContent('#modelSheetBody');
+    check('비서 상세 — 월 시작가 $8 · 원화 환산 참고 · 출처·확인일', asSheet.includes('$8') && /약 [\d,]+원/.test(asSheet) && asSheet.includes('chatgpt.com/pricing') === false && (await pv.locator('#modelSheetBody .src-links a').count()) >= 2);
+    const asSheetLinks = await pv.locator('#modelSheetBody .src-links a').evaluateAll((els) => els.map((a) => a.getAttribute('href')));
+    check('비서 상세 — 공식 출처 링크 (요금·메일 연결) + 확인일', asSheetLinks.includes('https://chatgpt.com/pricing/') && asSheet.includes('2026-12-27') && asSheet.includes('비교 기준'), JSON.stringify(asSheetLinks));
+    check('비서 상세 — 사용 가능 국가 섹션 + 국기 그리드 20개+', asSheet.includes('사용 가능 국가') && asSheet.includes('한국 가능') && (await pv.locator('#modelSheetBody .flag').count()) === vfeed.regions.openai.count);
+    await pv.keyboard.press('Escape');
+    await pv.waitForFunction(() => document.getElementById('modelSheet').hidden === true, null, { timeout: 2500 });
+    await scanTypography(pv, 'v0.3 비서');
+    check('비서 탭 — 가로 넘침 없음 (390)', await pv.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+
+    // ── 더보기 시트 → 음성·더빙 1클릭 ──
+    await pv.click('#catMoreBtn');
+    await pv.waitForSelector('#catSheet.is-open .sheet');
+    const catSheetLabels = (await pv.locator('#catSheet .lang-row-name').allTextContents()).map((x) => x.trim());
+    check(`더보기 시트 = 5개 카테고리 (${catSheetLabels.join(' / ')})`, catSheetLabels.join('|') === '글|그림|영상|음성·더빙|비서');
+    await pv.click('#catSheet [data-set-cat="voice"]');
+    await pv.waitForFunction(() => document.getElementById('catSheet').hidden === true, null, { timeout: 2500 });
+    await pv.waitForFunction(() => document.querySelector('#rankList .rank-row')?.dataset.mediaId?.startsWith('vo-'), null, { timeout: 3000 });
+    const moreChip = (await pv.locator('#catBar .cat-more').textContent()).trim();
+    check(`음성·더빙 선택 → 더보기 칩이 «음성» + 활성 (#007AFF) (${moreChip})`, moreChip === '음성' && (await pv.locator('#catBar .cat-more').evaluate((b) => b.classList.contains('is-on') && getComputedStyle(b).backgroundColor === 'rgb(0, 122, 255)')));
+    check('음성·더빙 — 상단 가성비·무료 1등 2칸', (await pv.locator('#top3 .top-box').count()) === 2 && (await pv.locator('#top3 .top-label').allTextContents()).join('|') === '가성비 1등|무료 1등');
+    check(`음성·더빙 목록 = ${vVoice.models.length}개`, (await pv.locator('#rankList .rank-row').count()) === vVoice.models.length);
+    const voiceRow3 = (await pv.locator('#rankList .rank-row').nth(2).textContent()).replace(/\s+/g, ' ');
+    check('음성 행 — 더빙 1분(약 300자) ○원 + 1,000자 약 ○원', /더빙 1분\(약 300자\) 약 [\d.,]+원/.test(voiceRow3) && /1,000자 약 [\d.,]+원/.test(voiceRow3), voiceRow3.slice(0, 160));
+    const voiceFreeRow = (await pv.locator('#rankList .rank-row').first().textContent()).replace(/\s+/g, ' ');
+    check('음성 무료 1등 = 가격표 $0 (무료)', voiceFreeRow.includes('무료') && voiceFreeRow.includes('$0'));
+    await pv.locator('#rankList .rank-row').nth(2).locator('.rank-open').click();
+    await pv.waitForSelector('#modelSheet.is-open .sheet');
+    const voiceSheet = await pv.textContent('#modelSheetBody');
+    check('음성 상세 — 1,000자·1분(약 300자)·자당 단가·모델 ID', voiceSheet.includes('1,000자') && voiceSheet.includes('더빙 1분(약 300자)') && voiceSheet.includes('자당 단가') && voiceSheet.includes('Vercel AI Gateway'));
+    await pv.keyboard.press('Escape');
+    await pv.waitForFunction(() => document.getElementById('modelSheet').hidden === true, null, { timeout: 2500 });
+    await scanTypography(pv, 'v0.3 음성');
+    check('음성 탭 — 가로 넘침 없음 (390)', await pv.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+
+    // ── 오늘 탭 연계 ──
+    await pv.click('#tab-today');
+    await pv.waitForSelector('#panel-today:not([hidden])');
+    const todayVoice = await pv.evaluate(() => ({ catHidden: document.getElementById('catToday').hidden, textHidden: document.getElementById('todayText').hidden, text: document.getElementById('catToday').textContent.replace(/\s+/g, ' ').slice(0, 120), barVisible: !document.getElementById('catBar').hidden }));
+    check('오늘 탭 연계 — 음성·더빙 픽 카드 표시 · 글 콘텐츠 숨김', todayVoice.catHidden === false && todayVoice.textHidden === true && todayVoice.text.includes('오늘의 음성·더빙 픽'), JSON.stringify(todayVoice));
+    await pv.click('#catBar [data-set-cat="image"]');
+    await pv.waitForFunction(() => document.getElementById('catToday').textContent.includes('오늘의 그림 픽'), null, { timeout: 3000 });
+    check('오늘 탭 연계 — 그림 선택 시 «오늘의 그림 픽» 갱신', (await pv.textContent('#catToday')).includes('오늘의 그림 픽'));
+    await pv.click('#catBar [data-set-cat="text"]');
+    const todayText = await pv.evaluate(() => ({ catHidden: document.getElementById('catToday').hidden, textHidden: document.getElementById('todayText').hidden, pick: document.getElementById('pickCard').getBoundingClientRect().height }));
+    check('오늘 탭 연계 — 글 선택 시 기존 오늘 화면 복귀', todayText.catHidden === true && todayText.textHidden === false && todayText.pick > 100, JSON.stringify(todayText));
+    allErrors.push(['V', V.errors]);
+
+    // ── V2. 음성·더빙 영문 · 다크 스크린샷 ──
+    const V2 = await newPage(browser, base, { query: '/?lang=en&theme=dark&tab=rankings&cat=voice', colorScheme: 'dark' });
+    const pv2 = V2.page;
+    const catEn = (await pv2.locator('#catBar .cat-chip').allTextContents()).map((x) => x.trim());
+    check(`EN 스위처 = Text·Image·Video·Assist·Voice (${catEn.join(' / ')})`, catEn.join('|') === 'Text|Image|Video|Assist|Voice');
+    const voiceEnRow = (await pv2.locator('#rankList .rank-row').nth(2).textContent()).replace(/\s+/g, ' ');
+    check('EN 음성 행 — ~$/min (≈300 chars) · ~$/1k', /~\$[\d.]+ \/ min \(≈300 chars\)/.test(voiceEnRow) && /~\$[\d.]+\/1k/.test(voiceEnRow), voiceEnRow.slice(0, 160));
+    check('EN 음성 — 원화 없음 · USD (추측 환율 없음)', !/원/.test(await pv2.textContent('#panel-rankings')));
+    check('다크 테마 — 배경 #000000', await pv2.evaluate(() => getComputedStyle(document.body).backgroundColor === 'rgb(0, 0, 0)'));
+    await pv2.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    await pv2.waitForTimeout(350);
+    await pv2.screenshot({ path: path.join(DOWNLOADS, 'oneulai_v03_tts_en_dark_390.png') });
+    console.log('  📸 downloads/oneulai_v03_tts_en_dark_390.png');
+    await scanTypography(pv2, 'v0.3 음성 EN dark');
+    allErrors.push(['V2', V2.errors]);
+    await V2.ctx.close();
+    await V.ctx.close();
 
     /* ───────────── D. 4개 언어 전환 (ko→en→ja→zh→en) + 다크 ───────────── */
     console.log('\n[D] 4개 언어 전환(지구본 시트) · 다크 테마 (390)');

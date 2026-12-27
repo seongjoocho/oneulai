@@ -3,12 +3,25 @@
 > **로그인 없이 10초, 오늘 쓸 AI 1개와 무료·최저가 변화를 알려 주는 AI 스냅샷.**
 > *EN: Your 10-second daily AI snapshot — today's pick, free models and price drops.*
 
-`오늘의탑`(커뮤니티 인기글) · `오늘의쇼핑`(쇼핑몰 랭킹)에 이은 **3호기** — 2026-12-27 **v0.1.0 MVP** → **v0.2.0 리디자인 + 4개 언어**.
+`오늘의탑`(커뮤니티 인기글) · `오늘의쇼핑`(쇼핑몰 랭킹)에 이은 **3호기** — 2026-12-27 **v0.1.0 MVP** → **v0.2.0 리디자인 + 4개 언어** → **v0.3.0 카테고리 확장(그림·영상·비서·음성·더빙) + 국가 사용 가능 표시**.
 서버 0원 정적 구조(순수 HTML/CSS/JS, 외부 프레임워크·CDN 0) · 수집은 GitHub Actions 6시간마다 · 결과는 정적 `feed.json`.
 
 - 저장소: <https://github.com/seongjoocho/oneulai>
 - 앱(Vercel Root Directory): `app/`
 - 첫 실수집(2026-12-27 21:22 KST): **모델 496개** · 벤치마크 보유 290 · 지능지수 보유 77 · 무료 15 · 이슈 14건(뉴스 9·논문 5) · 신모델 6 · 가격 인하 0(첫 스냅샷)
+
+---
+
+## v0.3.0 — 카테고리 확장(글 · 그림 · 영상 · 비서 · 음성·더빙) + 국가 사용 가능 표시
+
+- **카테고리 스위처**: 헤더 아래 한 줄 4칩 **`글 · 그림 · 영상 · 비서`** + **`더보기`** → 시트에서 **`음성·더빙`**(1클릭). 선택 칩만 `#007AFF`/`#0A84FF` 채움 · 오늘·순위 탭 공통, 카테고리는 앱 전체(오늘·순위)에 연계. EN `Text·Image·Video·Assist·Voice`, JA `文章·画像·動画·秘書·音声・吹替`, ZH `文本·图片·视频·助手·语音·配音`.
+- **그림** (`feed.categories.image`): Artificial Analysis 텍스트→이미지 87행(Elo·±CI·표본·출시·`$/1k imgs`) + 편집 62행 · LMArena(HF) `text_to_image` 사람 투표 Elo 별칭 매칭 · Vercel AI Gateway 45개(해상도·품질별 `image_dimension_quality_pricing`, AA에 없는 Gateway 단독 모델 13개 포함). 1줄 단위 **`그림 1장 약 ○원`**. 상단 1+2 = 성능 1등(AA Elo) · 가성비 1등(장당 최저) · 편집 1등.
+- **영상** (`feed.categories.video`): AA `text-to-video` 45 · `image-to-video` 46 · `video-editing` 17행 + LMArena HF · Gateway 46개(`video_duration_pricing` 초당·해상도·오디오·모드). 1줄 단위 **`영상 5초 약 ○원`** + **해상도 기준**(이름 괄호 또는 Gateway 티어 일치로 확인, 모르면 `해상도 미표기`). 상단 1+2 = 성능 1등 · 가성비 1등(5초 최저) · 이미지→영상 1등.
+- **음성·더빙** (`feed.categories.voice`): Gateway speech 33개 중 자당 가격(`speech_input_character_cost`)이 있는 TTS 28개 · **`더빙 1분(약 300자) 약 ○원`** + **`1,000자 약 ○원`** · 무료 1등(S3 Pro $0). 성능 점수 없음(가격 순).
+- **개인비서 AI** (`app/data/assistants.json` → `feed.assistants`): 공개 API·랭킹이 없어 **정적 큐레이션**(ChatGPT · Claude · Google Gemini · 피클 · Perplexity · Meta AI · 카나나 · 루튼). `sourceUrl`·`verifiedAt` 필수, 점수·순위 필드 금지. **Elo 대신 「무료로 시작」 카드 + 기준 칩 5개**(어디서 · 메일·일정 처리 · 무료 범위 · 월 시작가 · 한국어) — `된다 / 제한 있음 / 유료 / 공식 확인 필요`로만 표기. 미국 USD 공식 가격 + ECB 환율 환산 참고치.
+- **국가 사용 가능 표시**: 카드·행에는 **상태 1칩만** — `🇰🇷 한국 가능` / `🌐 글로벌` / `공식 확인 필요`(회색 · 국기 없음). 상세 시트에만 **국기 그리드(20개 미리보기 + 전체 보기)** · `지원국 ○개국` · 출처 URL · `verifiedAt` · **「공식 지원국 목록 기준 · 접속 위치 기준 아님」**. 공식 확인 3곳: Anthropic(`/legal/supported-regions` 185개국) · OpenAI(help 7947663, 207개국) · Google Gemini(support 13575153, 242개국 · 글로벌). **출처·확인일 누락 또는 30일 경과 → 자동 `공식 확인 필요`** (앱 렌더 시점 + `regionStatus()` 양쪽 같은 규칙) · VPN 우회 안내 없음.
+- **수집기**: 위 4개 소스 모두 무료·무키 · 실패한 소스만 직전 feed 값 유지(카테고리별 안전 폴백) · 단위 테스트 37개 · E2E 259개 체크.
+- **캐시 버스팅**: `styles.css?v=030` · `app.js?v=030` · 딥링크 `?cat=image|video|voice|assistant|text`.
 
 ---
 
@@ -72,6 +85,11 @@
 | Lobsters | `https://lobste.rs/hottest.json` | 이슈 | 제목·태그·URL 기준 AI 필터 → 상위 3건 |
 | USD/KRW 환율 | `https://api.frankfurter.app/latest?from=USD&to=KRW` | 원화 환산(표시용) | ECB 기준환율 · 실패 시 달러만 표시 |
 | *(직전 스냅샷)* | `app/data/prev_snapshot.json` | 가격 인하 · 신모델 감지 | 추가 API 호출 0 |
+| **Vercel AI Gateway** | `https://ai-gateway.vercel.sh/v1/models` | 그림·영상·음성 모델 · 가격·기능 | 574개(무키) · image 45 · video 46 · speech 33 → TTS 28 |
+| **Artificial Analysis 표** | `artificialanalysis.ai/{image,video}/leaderboard/…` | 그림·영상 Elo 순위 + `$/1k imgs`·`$/min` | text-to-image 87 · editing 62 · text-to-video 45 · image-to-video 46 · video-editing 17행 |
+| **LMArena (HF)** | `datasets-server.huggingface.co/rows?dataset=lmarena-ai/leaderboard-dataset` | 그림·영상 사람 투표 Elo · 표본 수 | config 5종 `overall` 상위 100행 · text_to_image 90 · text_to_video 53행 |
+| **지원국 공식 페이지** | Anthropic `/legal/supported-regions` · OpenAI help 7947663 · Google `support 13575153` | 사용 가능 국가(ISO alpha-2) | 2026-12-27 기준 185 · 207 · 242개국 (한국 포함) · 30일 자동 강등 |
+| **개인비서 AI** | `app/data/assistants.json` (정적 큐레이션) | 공식 확인 플랜·가격·기능 | `sourceUrl`·`verifiedAt` 필수 · 점수 없음 |
 
 **제외(실측 근거)**: Reddit 403(데이터센터 IP 차단) · Product Hunt 토큰 필요 · OpenRouter rankings HTML 스크래핑 보류 · Google News RSS(간헐 429) — MVP 미사용.
 
@@ -99,21 +117,24 @@ oneulai/
 ├─ .github/workflows/collect.yml  6시간마다 수집 → feed 브랜치에만 커밋(→ Vercel 재배포 0)
 ├─ collector/
 │  ├─ collect.mjs                 수집기 (Node 18+ · 의존성 0)
-│  ├─ parsers.mjs                 정규화 · 랭킹 · 스냅샷 diff · 픽 · 이슈 필터 (순수 함수)
+│  ├─ parsers.mjs                 정규화 · 랭킹 · 스냅샷 diff · 픽 · 이슈 필터 · 미디어(그림·영상·음성) 파서 (순수 함수)
+│  ├─ regions.mjs                 지원국 파서 · 국가명→ISO alpha-2 매핑 · 30일 자동 강등 규칙
 │  ├─ tips.mjs                    생활형 AI 꿀팁 6장 (ko/en 필드 분리)
-│  └─ parsers.test.mjs            단위 테스트 28개 — `node --test collector/parsers.test.mjs`
+│  └─ parsers.test.mjs            단위 테스트 37개 — `node --test collector/parsers.test.mjs`
 ├─ app/                           ← Vercel Root Directory
 │  ├─ index.html                  단일 화면 (헤더 · 4탭 · 시트 4종 · 플로팅 독)
 │  ├─ css/styles.css              Apple·Toss 미니멀 토큰 · 라이트/다크 · 반응형 · font-x2
 │  ├─ js/app.js                   탭/필터/복사/북마크/비교/시트 물리/캐시/딥링크 (외부 라이브러리 0)
-│  ├─ data/feed.json              수집 결과 (수집기가 갱신)
+│  ├─ data/feed.json              수집 결과 (수집기가 갱신 · categories·assistants·regions 포함)
 │  ├─ data/prev_snapshot.json     직전 가격 스냅샷 (다음 수집 diff 용)
+│  ├─ data/assistants.json        개인비서 AI 정적 큐레이션 (공식 확인분만 · sourceUrl·verifiedAt)
+│  ├─ data/regions.json           지원국 기준값 (3곳 · collector 가 공식 페이지로 매 수집 재확인)
 │  ├─ icons/ · favicon.ico        자체 아이콘 (tools/make_icons.py 생성)
 │  ├─ fonts/PretendardVariable.woff2  (SIL OFL 1.1)
 │  ├─ manifest.json
 │  └─ vercel.json                 git.deploymentEnabled.feed = false
 ├─ tools/
-│  ├─ e2e.mjs                     Playwright E2E 101개 체크 + 스크린샷 3장
+│  ├─ e2e.mjs                     Playwright E2E 259개 체크 + 스크린샷 (v0.3 4장 포함)
 │  └─ make_icons.py               아이콘 생성기 (PIL)
 └─ README.md
 ```
@@ -165,5 +186,7 @@ LD_LIBRARY_PATH=<chromium libs> PLAYWRIGHT_PATH=<playwright/index.mjs> node tool
 - **신모델 목록** = `created` 7일 이내 ∪ 직전 스냅샷 신규(첫 수집 뒤에도 "새로 나온 AI"가 비지 않게).
 
 ## 고지
-- 이 앱은 OpenRouter·Artificial Analysis·Design Arena·Hacker News·Hugging Face·Lobsters 의 공개 데이터를 인용해 참고용으로 보여 줍니다. 각 수치·가격·조건의 최종 기준은 공식 사이트입니다.
+- 이 앱은 OpenRouter·Artificial Analysis·Design Arena·Vercel AI Gateway·LMArena(Hugging Face)·Hacker News·Hugging Face·Lobsters 와 각 제공사의 공식 요금·지원국 페이지를 인용해 참고용으로 보여 줍니다. 각 수치·가격·조건·지원국의 최종 기준은 공식 사이트입니다.
+- 가격은 같은 모델도 해상도·품질·출처에 따라 달라요. 1줄 단위(그림 1장 · 영상 5초 · 더빙 1분(약 300자) · 1,000자)는 기준을 함께 표기하며, 기준을 확인하지 못하면 `해상도 미표기`로 정직하게 표시합니다.
+- 사용 가능 국가는 공식 지원국 페이지 기준이며 접속 위치 기준이 아닙니다. 30일이 지나거나 출처가 없으면 자동으로 `공식 확인 필요`로 바뀝니다. VPN 우회를 안내하지 않습니다.
 - 상표·로고는 사용하지 않았고 아이콘은 자체 제작했습니다. 댓글·글쓰기(UGC) 없음 · 로그인 없음 · 개인정보 수집 없음(광고 SDK도 아직 없음).

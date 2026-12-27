@@ -1072,10 +1072,8 @@ function setTab(tab, { persist = true } = {}) {
     b.classList.toggle('is-on', on);
     b.setAttribute('aria-selected', on ? 'true' : 'false');
   });
-  // 탭을 바꿀 때는 부드러운 스크롤 없이 즉시 맨 위로
-  document.documentElement.style.scrollBehavior = 'auto';
-  window.scrollTo(0, 0);
-  document.documentElement.style.scrollBehavior = '';
+  // 탭을 바꿀 때는 부드러운 스크롤 없이 즉시 맨 위로 (CSS scroll-behavior:smooth 를 'instant' 로 덮어쓴다)
+  try { window.scrollTo({ top: 0, left: 0, behavior: 'instant' }); } catch { window.scrollTo(0, 0); }
   if (state.tab === 'saved') renderSaved();
   if (state.tab === 'free') renderFreeSearch();
 }
@@ -1424,7 +1422,7 @@ function unlockBodyScroll() {
   document.body.classList.remove('sheet-open');
   document.body.style.top = '';
   scrollLocked = false;
-  window.scrollTo(0, lockScrollY);
+  try { window.scrollTo({ top: lockScrollY, left: 0, behavior: 'instant' }); } catch { window.scrollTo(0, lockScrollY); }
 }
 
 function resetSheetMotion(backdrop) {

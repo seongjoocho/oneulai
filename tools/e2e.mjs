@@ -227,6 +227,12 @@ async function main() {
     const dockStyle = await pa.evaluate(() => { const t = getComputedStyle(document.querySelector('#tabbar')); const on = getComputedStyle(document.querySelector('.tab.is-on')); return { h: document.querySelector('#tabbar').getBoundingClientRect().height, bgOn: on.backgroundColor, colorOn: on.color, shadow: t.boxShadow, plausible: t.width }; });
     check(`독 높이 ~64 (${Math.round(dockStyle.h)}) · 활성 탭 배경 알약 없음 · 색만 변경`, dockStyle.h <= 68 && dockStyle.bgOn === 'rgba(0, 0, 0, 0)' && dockStyle.colorOn === 'rgb(0, 122, 255)');
 
+    // 스크린샷 (오늘 탭 · 한글 · 390) — 상호작용/북마크 전 깨끗한 상태
+    await pa.waitForTimeout(500);
+    await pa.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    await pa.screenshot({ path: path.join(DOWNLOADS, 'oneulai_v02_today_kr_390.png') });
+    console.log('  📸 downloads/oneulai_v02_today_kr_390.png');
+
     // 픽 프롬프트 복사 → 클립보드 + 토스트
     await pa.click('#pickCopyBtn');
     await pa.waitForSelector('#toast.is-on', { timeout: 3000 });
@@ -288,11 +294,6 @@ async function main() {
     await scanTypography(pa, 'light');
     await contrastCheck(pa, 'light', [['--sub', '--card'], ['--sub', '--bg'], ['--sub', '--card-2'], ['--mute', '--card'], ['--accent-text', '--card'], ['--accent-text', '--bg'], ['--text', '--card']]);
 
-    await pa.waitForTimeout(2200);   // 저장 토스트가 사라진 뒤
-    await pa.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
-    await pa.waitForTimeout(300);
-    await pa.screenshot({ path: path.join(DOWNLOADS, 'oneulai_v02_today_kr_390.png') });
-    console.log('  📸 downloads/oneulai_v02_today_kr_390.png');
     allErrors.push(['A', A.errors]);
 
     /* ───────────── B. 390px 라이트 · 한글 (순위 + 시트 물리) ───────────── */

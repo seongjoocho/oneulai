@@ -490,6 +490,11 @@ async function main() {
     // JA
     await switchLang(pa, 'ja');
     await pa.waitForFunction(() => document.documentElement.lang === 'ja', null, { timeout: 3000 });
+    // 스크린샷 정리를 위해 A 단계에서 저장한 이슈 북마크를 해제(저장함 점 제거) + 토스트가 사라질 때까지 대기
+    if (await pa.locator('#issueList [data-save-issue].is-on').count()) {
+      await pa.locator('#issueList [data-save-issue].is-on').first().click();
+      await pa.waitForTimeout(2300);
+    }
     check('JA — 브랜드 = OneulAI · html lang=ja', (await pa.textContent('#brandName')).trim() === 'OneulAI' && await pa.evaluate(() => document.documentElement.dataset.lang === 'ja'));
     check('JA — 픽 제목 (ja 문장)', (await pa.textContent('#pickTitle')).trim().includes('今週登場したClaude Opus 5.6'), await pa.textContent('#pickTitle'));
     check('JA — 픽 프롬프트 = 日本語 프롬프트', (await pa.textContent('#pickPromptText')).includes('メールの下書き') && !/[\uac00-\ud7af]/.test(await pa.textContent('#pickPromptText')));
@@ -535,7 +540,7 @@ async function main() {
     await pa.click('#setRefresh');
     await pa.waitForSelector('#toast.is-on', { timeout: 3000 });
     check('새로고침 행 → 토스트 "Updated with the latest"', (await pa.textContent('#toast')).includes('Updated with the latest'), await pa.textContent('#toast'));
-    await pa.waitForTimeout(300);
+    await pa.waitForTimeout(2300);   // 토스트가 사라진 뒤 스크린샷
     await pa.click('[data-set-theme="dark"]');
     await pa.keyboard.press('Escape');
     await pa.waitForFunction(() => document.getElementById('settingsSheet').hidden === true, null, { timeout: 2500 });

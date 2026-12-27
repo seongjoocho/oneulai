@@ -1,0 +1,82 @@
+# 오늘의AI 자동 수집 워크플로 원본
+# Pickle GitHub 연결 토큰에 'workflows' 권한이 없어 .github/workflows/collect.yml 로 직접 푸시할 수 없어 여기에 둡니다.
+# 활성화: 이 파일 내용을 그대로 복사해 GitHub 웹에서 `.github/workflows/collect.yml` 새 파일로 추가(또는 로컬에서 같은 경로로 복사 후 push).
+#
+name: 오늘의AI 자동 수집 (OpenRouter · HN · HF Daily Papers · Lobsters)
+
+on:
+  schedule:
+    # 6시간마다 (매시 17분 — 정각 혼잡 회피) → 하루 4회
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: oneulai-collect
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: 단위 테스트 (파서 · 랭킹 · diff · 픽 · 이슈 필터)
+        run: node --test collector/parsers.test.mjs
+
+      - name: 직전 피드 · 가격 스냅샷 확보 (feed 브랜치) — 가격 인하 diff 용
+        run: |
+          set -euo pipefail
+          if git fetch origin feed; then
+            if git show origin/feed:app/data/feed.json > "$RUNNER_TEMP/prev-feed.json" 2>/dev/null; then
+              cp "$RUNNER_TEMP/prev-feed.json" app/data/feed.json
+            fi
+            if git show origin/feed:app/data/prev_snapshot.json > "$RUNNER_TEMP/prev-snap.json" 2>/dev/null; then
+              cp "$RUNNER_TEMP/prev-snap.json" app/data/prev_snapshot.json
+            fi
+            echo "feed 브랜치 기준으로 수집: $(git log -1 --format='%h %s' origin/feed)"
+          else
+            echo "feed 브랜치가 없어 첫 스냅샷으로 수집"
+          fi
+
+      - name: 수집 → app/data/feed.json + app/data/prev_snapshot.json
+        run: node collector/collect.mjs
+
+      - name: feed.json · prev_snapshot.json 변경 시 feed 브랜치에만 커밋·푸시 (main 커밋 없음 → Vercel 재배포 0)
+        run: |
+          set -euo pipefail
+          git fetch origin feed
+          prev_feed="$(git show origin/feed:app/data/feed.json | sha256sum | cut -d' ' -f1)"
+          now_feed="$(sha256sum app/data/feed.json | cut -d' ' -f1)"
+          if [ "$prev_feed" = "$now_feed" ]; then echo "feed.json 변경 없음 — 커밋 생략"; exit 0; fi
+
+          git config user.name "oneulai-collector[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          msg="chore(feed): 자동 수집 $(TZ=Asia/Seoul date '+%Y-%m-%d %H:%M KST')"
+
+          cp app/data/feed.json "$RUNNER_TEMP/collected-feed.json"
+          cp app/data/prev_snapshot.json "$RUNNER_TEMP/collected-snap.json"
+          git worktree add --detach "$RUNNER_TEMP/feed-wt" origin/feed
+          cd "$RUNNER_TEMP/feed-wt"
+
+          for i in 1 2 3; do
+            cp "$RUNNER_TEMP/collected-feed.json" app/data/feed.json
+            cp "$RUNNER_TEMP/collected-snap.json" app/data/prev_snapshot.json
+            git add app/data/feed.json app/data/prev_snapshot.json
+            if git diff --cached --quiet; then echo "다른 수집기가 이미 같은 피드를 반영 — 종료"; exit 0; fi
+            git commit -m "$msg"
+            if git push origin "HEAD:feed"; then exit 0; fi
+            sleep 5
+            git fetch origin feed || true
+            git reset --hard origin/feed
+          done
+          echo "feed 브랜치 푸시 3회 실패" >&2
+          exit 1

@@ -1,0 +1,16 @@
+{
+  "name": "오늘의AI (OneulAI)",
+  "short_name": "오늘의AI",
+  "description": "오늘 쓸 AI 1개와 무료·최저가 변화를 10초에 알려 주는 AI 랭킹·이슈 앱. AI 모델 순위, 무료 AI, 가격 변동, 생활 꿀팁.",
+  "lang": "ko",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#F5F5F7",
+  "theme_color": "#F5F5F7",
+  "icons": [
+    { "src": "./icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "./icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "./icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

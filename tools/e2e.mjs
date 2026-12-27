@@ -506,6 +506,7 @@ async function main() {
     check(`JA — 상태줄 (${statJa})`, statJa.includes(`モデル ${feed.meta.counts.models}件`));
     const pickJa = await pa.locator('#pickCard').boundingBox();
     check(`JA — 픽 카드 높이 ≤ 380px (${Math.round(pickJa.height)}px)`, pickJa.height <= 380, String(pickJa.height));
+    await pa.evaluate(() => window.scrollTo({ top: 0, left: 0, behavior: 'instant' }));
     await pa.waitForTimeout(300);
     await pa.screenshot({ path: path.join(DOWNLOADS, 'oneulai_v02_today_ja_390.png') });
     console.log('  📸 downloads/oneulai_v02_today_ja_390.png');
